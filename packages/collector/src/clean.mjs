@@ -73,14 +73,15 @@ export function safeSamples(text) {
   return [...found];
 }
 
-const shellTags = /<(\/?)(recommended_plugins|skill|subagent_notification|permissions|collaboration_mode|turn_aborted|environment_context|system-reminder)(?=[\s/>])(?:\s+[^<>]*?)?\/?\s*>/gi;
+const codexOnlyTags = new Set(['recommended_plugins','skill','permissions','collaboration_mode','turn_aborted']);
+const shellTags = /<(\/?)(recommended_plugins|skill|subagent_notification|subagent-notification|permissions|collaboration_mode|turn_aborted|environment_context|system-reminder|teammate-message|task-notification|command-message|command-name|command-args|local-command-stdout|local-command-stderr|local-command-caveat|automation-context|automation_context|scheduled-task|scheduled_task|agent-message|agent_message|swarm-message|swarm_message)(?=[\s/>])(?:\s+[^<>]*?)?\/?\s*>/gi;
 
 function stripShells(text,agent) {
   let kept = '', cursor = 0;
   const stack = [];
   for (const match of text.matchAll(shellTags)) {
     const tag = match[2].toLowerCase();
-    if (agent !== 'codex' && tag !== 'environment_context' && tag !== 'system-reminder') continue;
+    if (agent !== 'codex' && codexOnlyTags.has(tag)) continue;
     const end = match.index + match[0].length;
     if (match[1]) {
       const open = stack.lastIndexOf(tag);
@@ -100,13 +101,72 @@ function stripShells(text,agent) {
   return (kept + (stack.length ? '' : text.slice(cursor))).trim();
 }
 
-export function cleanUser(text,agent) {
-  let value = stripShells(text.trim(),agent);
+const clientUiInjectedPatterns = [
+  /^(?:PLEASE\s+IMPLEMENT\s+THIS\s+PLAN|Implement\s+the\s+following\s+plan)\s*:/i,
+  /^I hit my usage limit while you were working,\s*but it has reset now\.\s*Please continue\b/i
+];
+
+const automatedOrA2aPatterns = [
+  /^(?:\[(?:automation|scheduled(?:\s+task)?|cron|timer|background\s+task|subagent|agent[- ]to[- ]agent|a2a|swarm|handoff|system)\]|(?:scheduled\s+task|automated\s+task|automation\s+run|cron\s+trigger|periodic\s+check|background\s+task\s+notification|subagent\s+task|swarm\s+brief)\s*[:：])/i,
+  /^(?:【(?:定时任务|自动化任务|自动巡检|子代理任务|跨\s*Agent\s*交接|交接卡|系统通知)】|(?:定时任务触发|自动化任务触发|定时巡检触发|子代理委派|跨\s*Agent\s*交接)\s*[:：])/i,
+  /^---\r?\n[\s\S]{1,1200}?\nname:\s*\S+[\s\S]{0,1200}?\n---\r?\n/i,
+  /^(?:You are (?:a|an|the)\s+(?:subagent|worker|reviewer|verifier|specialist|autonomous\s+agent|background\s+agent|coding\s+agent|research\s+agent)\b|Role:\s*[^\n]+\r?\n(?:Task|Objective|Brief|Scope|Instructions):\s*)/i,
+  /^(?:From:\s*(?:coordinator|orchestrator|subagent|worker|codex|claude|antigravity|agent[-_a-z0-9]*)\b|Message from (?:subagent|agent|coordinator|worker|background task)\b|\[(?:from|sender|to)\s*:\s*(?:coordinator|orchestrator|subagent|worker|codex|claude|antigravity)[^\]]*\])/i,
+  /^(?:Conversation compacted\b|Context summary from previous session\b|HANDOFF(?:\s+PACKET|\s+BRIEF|\s+SUMMARY)?\s*[:：#])/i,
+  /^(?:Your last turn ended with no visible answer\.|(?:Editorial|Review|Audit)\s+follow-up\s+for\b|(?:Codex|Claude|Antigravity|Gemini)\s+has\s+(?:now\s+)?(?:read|reviewed|finished|completed|saved|audited)\b|(?:Second|Third|Fourth|Final)\s+round\s*:\s*I\s+(?:agree|disagree|reviewed|checked)\b)/i
+];
+
+function isRecapSelfPrompt(text) {
+  return /collector\/start\.md/i.test(text) && /(?:builder-recap-2026|2026\s*AI\s*Builder|style-sample\.json)/i.test(text);
+}
+
+export function cleanUserWithReason(text,agent) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return {value:'',reason:null};
+  let value = stripShells(raw,agent);
   if (/^(?:# AGENTS\.md instructions\b|<INSTRUCTIONS>)/.test(value)) {
     const end = value.indexOf('</INSTRUCTIONS>');
     value = end < 0 ? '' : value.slice(end+'</INSTRUCTIONS>'.length).trim();
   }
-  if (agent === 'codex' && /^Side conversation boundary\.(?:\s|$)/.test(value)) return '';
-  if (agent === 'claude-code' && /^(?:This session is being continued from a previous conversation\b|Background \(from the session that started this one\):)/.test(value)) return '';
-  return value;
+  if (!value) return {value:'',reason:'shell_or_meta'};
+  if (agent === 'codex' && /^Side conversation boundary\.(?:\s|$)/.test(value)) return {value:'',reason:'shell_or_meta'};
+  if (agent === 'claude-code' && /^(?:This session is being continued from a previous conversation\b|Background \(from the session that started this one\):)/.test(value)) return {value:'',reason:'shell_or_meta'};
+  if (clientUiInjectedPatterns.some(pattern=>pattern.test(value))) return {value:'',reason:'shell_or_meta'};
+  if (isRecapSelfPrompt(value) || automatedOrA2aPatterns.some(pattern=>pattern.test(value))) return {value:'',reason:'a2a_or_automation'};
+  return {value,reason:null};
+}
+
+export function cleanUser(text,agent) {
+  return cleanUserWithReason(text,agent).value;
+}
+
+const proseStripPatterns = [
+  /```[\s\S]*?```/g,
+  /~~~[\s\S]*?~~~/g,
+  /`[^`\n]+`/g,
+  /https?:\/\/\S+|www\.\S+/gi,
+  /(?:[$@/][\w.:-]+|[\w.]+(?:[-_/][\w.]+)+)/g,
+  /[“「『"][^”」』"\n]{1,32}[”」』"]/g,
+  /(?<![\p{L}\p{N}])'[^'\n]{1,32}'(?![\p{L}\p{N}])/gu,
+  /^[ \t]*(?:at\s+\S+\s+\([^)\n]+\)|File\s+"[^"]+",\s+line\s+\d+|Traceback \(most recent call last\):).*$/gm,
+  /^[ \t]*(?:(?:npm|yarn|pnpm|pip|uv|cargo|git|docker|node|python|brew)\s+(?:ERR!|WARN|error|warning)\b|(?:FATAL|ERROR|WARN(?:ING)?|HINT|Exception|(?:[A-Z]\w*)?Error|EACCES|ENOENT|ECONNREFUSED)\b[:\s])[^\p{Script=Han}\n]*$/gmu
+];
+
+export function humanProse(text) {
+  let clean = String(text ?? '');
+  for (const pattern of proseStripPatterns) clean = clean.replace(pattern,' ');
+  return clean.trim();
+}
+
+export function templateSignature(text) {
+  const raw = String(text ?? '').trim();
+  const normalized = raw.normalize('NFKC')
+    .replace(/\b20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g,'<DATE>')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g,'<TIME>')
+    .replace(/\b[0-9a-f]{7,40}\b/gi,'<HEX>')
+    .replace(/\d+/g,'<N>')
+    .replace(/\s+/g,' ')
+    .trim()
+    .toLowerCase();
+  return {normalized,chars:[...raw].length};
 }

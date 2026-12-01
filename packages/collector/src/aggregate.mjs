@@ -1,5 +1,5 @@
 import { heatmap, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
-import { toolBucket, fingerprint } from './clean.mjs';
+import { toolBucket, fingerprint, humanProse, templateSignature } from './clean.mjs';
 import { modelInfo, modelName } from './pricing.mjs';
 import { persona } from './persona.mjs';
 import { validateReport } from './validate.mjs';
@@ -43,20 +43,46 @@ function uniqueEvents(events) {
   });
 }
 
-const SWEAR_STRIP = [
-  /```[\s\S]*?```/g,
-  /`[^`\n]+`/g,
-  /https?:\/\/\S+|www\.\S+/gi,
-  /(?:[$@/][\w.:-]+|[\w.]+(?:[-_/][\w.]+)+)/g,
-  /[“「『"'][^”」』"'\n]{1,32}[”」』"']/g,
+const SWEAR_EXTRA_STRIP = [
   /\b(?:(?:stop|shop)\s+that\s+shit|no\s+shit)\b/gi
 ];
-const SWEAR_RE = /卧槽|我操|他妈的|傻逼|妈的|(?<![\p{L}\p{N}_/$\\-])(?:fuck|shit)(?![\p{L}\p{N}_/-])/giu;
+const SWEAR_RE = /卧槽|我操(?![作控纵心盘办刀持练劳守行场]|个心)|他妈的|傻逼|(?<![我爸老妈大姑姨奶干后亲继])妈的|(?<![\p{L}\p{N}_/$\\-])(?:fuck|shit)(?![\p{L}\p{N}_/-])/giu;
 
 export function matchSwears(text) {
-  let clean = String(text ?? '');
-  for (const re of SWEAR_STRIP) clean = clean.replace(re, ' ');
+  let clean = humanProse(text);
+  for (const re of SWEAR_EXTRA_STRIP) clean = clean.replace(re, ' ');
   return clean.match(SWEAR_RE) ?? [];
+}
+
+const POLITE_NEGATION = /(?:(?:从来)?(?:不|没|没有|别|不要)(?:说|用|打|发|写)过?|\b(?:never|don't|do\s+not)\s+(?:say|use|write))\s*(?:谢谢|感谢|辛苦|麻烦|请帮我|请问|please|thanks|thank\s+you)/giu;
+const POLITE_RULES = [
+  ['thanks', /谢谢|多谢|非常感谢|感谢(?:你|您|啦|了|帮忙|协助|解答|支持|大佬)?(?!使用|阅读|关注|观看|收看|收听|订阅|转发|点赞|分享)|(?<![\p{L}\p{N}_/$\\-])(?:thanks|thank\s+you|thank\s+u|thx)(?![\p{L}\p{N}_/-])/iu],
+  ['xinku', /(?<![太好很真挺不最有多这那])辛苦(?:了|啦|你|您|帮|看|查|改|跑|写|做|整理|处理|确认|跟进|一下)|^辛苦[！!。.~～]*$/u],
+  ['mafan', /(?<![太好很真挺不最怕惹省找添嫌搞弄])麻烦(?:你|您|帮|看|查|改|修|写|跑|测|加|删|整理|处理|确认|检查|分析|总结|生成|发|给|再|先|顺便|把|将|一下|了|啦)/u],
+  ['qingbang', /请(?:你|您)?帮(?:我|忙|着)?/u],
+  ['qingwen', /请问/u],
+  ['courtesy', /劳驾|拜托|有劳|不好意思|打扰了/u],
+  ['please', /(?<![\p{L}\p{N}_/$\\-])please(?![\p{L}\p{N}_/-])(?!\s+(?:note|ensure|verify|make\s+sure|follow|read|refer\s+to|see|install|upgrade|configure|set|enable|disable|provide|return|output|respond|adhere|strictly|do\s+not|don't|avoid|remember|contact|visit|consult|try\s+again|check\s+your|specify|use\s+the)\b)/iu]
+];
+
+function politeScope(clean) {
+  const lines = clean.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const chars = [...clean].length;
+  if (chars > 200 && lines.length >= 3 && /^#{1,6}\s/.test(lines[0])) return '';
+  if (chars > 400 && lines.length >= 5) {
+    const head = [...lines[0]].slice(0, 160).join('');
+    const tail = [...lines[lines.length - 1]].slice(-120).join('');
+    return head + '\n' + tail;
+  }
+  return clean;
+}
+
+export function matchPolite(text) {
+  const target = politeScope(humanProse(text)).replace(POLITE_NEGATION, ' ');
+  if (!target.trim()) return null;
+  for (const [kind, re] of POLITE_RULES) if (re.test(target)) return kind;
+  return null;
 }
 
 function stats(map,key) {
@@ -70,18 +96,24 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const owners = new Map(), sessionProjects = new Map();
   const key = (agent,session)=>JSON.stringify([agent,session]);
   for (const e of events) {
-    if (e.owner) owners.set(key(e.agent,e.session),key(e.agent,e.owner));
+    if (e.owner && e.owner !== e.session) owners.set(key(e.agent,e.session),key(e.agent,e.owner));
     if (e.project) sessionProjects.set(key(e.agent,e.session),e.project);
   }
+  const resolveOwner = physical => {
+    let owner = physical;
+    const visited = new Set();
+    while (owners.has(owner) && !visited.has(owner)) { visited.add(owner); owner = owners.get(owner); }
+    return owner;
+  };
   const months = Array.from({length:12},(_,i)=>({month:i+1,tokens:0,sessions:new Set(),camps:new Map(),models:new Map()}));
   const users = [], days = new Set(), sessions = new Set(), before = new Set();
   const asiaHours = Array(24).fill(0);
   const byAgent = new Map(), byModel = new Map(), projects = new Map(), claudeDays = new Map();
-  const swearWords = new Map(), swearModels = new Map();
+  const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map();
   const buckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
   let assistant_chars=0,user_chars=0,swear_count=0,polite_count=0,short=0,questions=0,english=0,night=0;
   let hits=0, cost=0, flagship=0, latest=null, latestScore=-1;
-  let unpriced=0;
+  let unpriced=0, repeatedFiltered=0, childHistoryFiltered=0;
   // Attribute prompts to the next reply's model when the client omits the model on input.
   const nextModel = new Map();
   for (let i=events.length-1;i>=0;i--) {
@@ -92,15 +124,32 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       nextModel.delete(k);
     }
   }
+  const templates = new Map();
+  const eventSignatures = new Map();
+  for (const e of events) {
+    if (e.kind !== 'user') continue;
+    const physical = key(e.agent,e.session);
+    if (e.history && owners.has(physical)) continue;
+    const time = local(e.at);
+    if (+time.date.slice(0,4) !== year) continue;
+    const sig = templateSignature(e.value);
+    if (sig.chars < 60) continue;
+    eventSignatures.set(e, sig.normalized);
+    if (!templates.has(sig.normalized)) templates.set(sig.normalized, {sessions:new Set(), days:new Set()});
+    const entry = templates.get(sig.normalized);
+    entry.sessions.add(resolveOwner(physical));
+    entry.days.add(time.date);
+  }
+  const repeatedTemplates = new Set([...templates].filter(([,v])=>v.sessions.size>=3 || v.days.size>=3).map(([k])=>k));
   for (const e of events) {
     const time = local(e.at);
     const physical = key(e.agent,e.session);
-    let owner = physical;
-    const visited = new Set();
-    while (owners.has(owner) && !visited.has(owner)) { visited.add(owner); owner=owners.get(owner); }
+    const owner = resolveOwner(physical);
     const project = e.project ?? sessionProjects.get(owner);
     if (+time.date.slice(0,4)<year && project) before.add(project);
     if (+time.date.slice(0,4)!==year) continue;
+    if (e.kind==='user' && e.history && owners.has(physical)) { childHistoryFiltered++; continue; }
+    if (e.kind==='user' && repeatedTemplates.has(eventSignatures.get(e))) { repeatedFiltered++; continue; }
     const month=months[time.month-1];
     days.add(time.date); sessions.add(owner); month.sessions.add(owner);
     const info = modelInfo(e.model);
@@ -129,7 +178,8 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       if (len<=20) short++;
       if (/[?？]|为什么|怎么|能否/.test(e.value)) questions++;
       if (/[a-z]/i.test(e.value) && (e.value.match(/[a-z]/gi)?.length ?? 0)>len/2) english++;
-      if (/谢谢|感谢|辛苦|麻烦|请|\b(?:please|thanks?|thank you)\b/i.test(e.value)) polite_count++;
+      const politeKind = matchPolite(e.value);
+      if (politeKind) { polite_count++; count(politeBreakdown, politeKind); }
       const swears=matchSwears(e.value);
       swear_count+=swears.length;
       for (const word of swears) count(swearWords,word.toLowerCase());
@@ -200,9 +250,17 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   if (n) {
     const code=report.builder_persona.primary_code;
     const intro=code[1]==='B' ? '你一开口就直奔正题，键盘上很少有多余的字。':'你习惯把来龙去脉铺在桌上，连下一步怎么验收都交代得明明白白。';
-    report.chat_style.summary=intro+(polite_count>swear_count ? '催进度的时候还给我留一句客气话，我连想偷懒都得先掂量一下。':'我刚把这轮的活交上来，你的下一句已经在发送框里等着了。');
+    report.chat_style.summary=intro+(code[2]==='P' ? '催进度的时候还给我留一句客气话，我连想偷懒都得先掂量一下。':'我刚把这轮的活交上来，你的下一句已经在发送框里等着了。');
   }
   validateReport(report);
   const egg=timezoneEasterEgg({timezone,systemTimezone,heatmap_7x24,asiaHours,englishShare:english/(n||1)});
-  return {report,style,diagnostics:{year,timezone,adapters:scan.adapters,unpriced_tokens:unpriced,...(egg ? {easter_eggs:[egg]} : {})}};
+  const filtered_user_messages={
+    child_session:(scan.filtered?.child_session ?? 0)+childHistoryFiltered,
+    shell_or_meta:scan.filtered?.shell_or_meta ?? 0,
+    a2a_or_automation:scan.filtered?.a2a_or_automation ?? 0,
+    repeated_template:repeatedFiltered
+  };
+  return {report,style,diagnostics:{year,timezone,adapters:scan.adapters,unpriced_tokens:unpriced,
+    filtered_user_messages,polite_breakdown:Object.fromEntries(ranked(politeBreakdown)),
+    swear_breakdown:Object.fromEntries(ranked(swearWords)),...(egg ? {easter_eggs:[egg]} : {})}};
 }

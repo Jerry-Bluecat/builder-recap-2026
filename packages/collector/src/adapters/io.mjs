@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
-import { fingerprint, plainText, cleanUser } from '../clean.mjs';
+import { fingerprint, plainText, cleanUserWithReason } from '../clean.mjs';
 import { modelName, tokens } from '../pricing.mjs';
 
 // Node versions differ on concatenated frames. Walk RFC 8878 block headers
@@ -71,13 +71,21 @@ export function instant(value) {
 }
 
 export function context(file) {
-  return { session: path.basename(file).replace(/\.jsonl(?:\.zst[d]?)?$/, ''), events: [], missingTime: 0 };
+  return { session: path.basename(file).replace(/\.jsonl(?:\.zst[d]?)?$/, ''), events: [], missingTime: 0,
+    filtered: { child_session: 0, shell_or_meta: 0, a2a_or_automation: 0 } };
 }
 
 export function event(ctx, kind, id, time, value, extra = {}) {
   if (kind === 'user') {
-    value = cleanUser(plainText(value),ctx.agent);
-    if (!value || ctx.child) return;
+    const raw = plainText(value).trim();
+    if (!raw) return;
+    if (ctx.child) { ctx.filtered.child_session++; return; }
+    const cleaned = cleanUserWithReason(raw,ctx.agent);
+    if (!cleaned.value) {
+      if (cleaned.reason) ctx.filtered[cleaned.reason]++;
+      return;
+    }
+    value = cleaned.value;
   }
   const at = instant(time);
   if (at === null) { ctx.missingTime++; return; }

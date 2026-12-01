@@ -4,7 +4,7 @@ import { heatmap, histogram, timezoneEasterEgg } from '../src/heatmap.mjs';
 import { modelInfo } from '../src/pricing.mjs';
 import { persona } from '../src/persona.mjs';
 import { safeSamples,toolBucket } from '../src/clean.mjs';
-import { matchSwears } from '../src/aggregate.mjs';
+import { matchSwears, matchPolite } from '../src/aggregate.mjs';
 import { validateReport } from '../src/validate.mjs';
 import sample from '../../../fixtures/sample-report.json' with {type:'json'};
 import catalog from '../../../data/builder-personas.json' with {type:'json'};
@@ -194,13 +194,64 @@ test('彩蛋地理边界、IANA 别名、空样本及四个作息阈值',()=>{
   assert.equal(egg({1:1},'Asia/Shanghai','US/Pacific',0.75),null);
 });
 
-test('国粹匹配过滤技能标识符、链接、代码与引用词例，保留真实表达',()=>{
+test('国粹匹配过滤技能标识符、链接、代码、引用词例与中文正常构词，保留真实表达',()=>{
   for (const clean of [
     '用 $stop-that-shit 过一遍这篇稿子',
     '看下 https://github.com/example/stop-that-shit 和 no-shit 技能',
     '刚才语音识别成 shop that shit 了，应该是 stop that shit',
     '为什么报告里显示“shit”，我从来没有说过shit',
-    '执行 `echo no-shit` 看下输出'
+    '执行 `echo no-shit` 看下输出',
+    '你先别动，我操作一下这个表单',
+    '帮我操作一下并让我操控这个按钮，别让我操心了',
+    '这个活动是我操盘和操办的，我操刀重写一版',
+    '把我妈的手机号和老妈的生日脱敏掉，大妈的广场舞别算脏话',
+    "文档里把 'shit' 这个词删掉"
   ]) assert.deepEqual(matchSwears(clean),[],clean);
   assert.deepEqual(matchSwears('卧槽又崩了，oh shit! what the fuck?'),['卧槽','shit','fuck']);
+  assert.deepEqual(matchSwears('我操作完还是报错，我操！'),['我操']);
+  assert.deepEqual(matchSwears("it's total shit, don't merge it"),['shit']);
+  assert.deepEqual(matchSwears('妈的又挂了，他妈的怎么回事'),['妈的','他妈的']);
+});
+
+test('礼貌用语区分真实人情味与裸请字、吐槽麻烦、报错和粘贴长文档',()=>{
+  for (const [text,expected] of [
+    ['谢谢，先跑测试','thanks'],
+    ['多谢大佬帮忙','thanks'],
+    ['thanks a lot!','thanks'],
+    ['辛苦了，休息会','xinku'],
+    ['还是报错，麻烦看看','mafan'],
+    ['麻烦帮我改一下样式','mafan'],
+    ['请帮我查一下这个接口为什么 500','qingbang'],
+    ['请你帮我补一下回归测试','qingbang'],
+    ['请帮忙整理一下改动','qingbang'],
+    ['请问这个配置项怎么填','qingwen'],
+    ['不好意思刚才发错了','courtesy'],
+    ['can you please fix this bug?','please'],
+    ['please run the tests again','please']
+  ]) assert.equal(matchPolite(text),expected,text);
+  const pastedEmail=[
+    '帮我把下面这封英文通知改得更简洁：',
+    'Hello team, thank you for your patience during the migration window.',
+    'Please review the attached checklist before Friday afternoon and confirm with ops.',
+    'We really appreciate everyone who stayed late to verify the deployment steps.',
+    '感谢大家这段时间的配合与支持，请及时反馈任何异常情况，谢谢！',
+    '保留关键日期就行，不用展开细节，整体控制在三句话以内，尽量口语化一点，避免官腔和重复表述，输出成无序列表方便直接贴进群里。'
+  ].join('\n')+'。'.repeat(160);
+  const pastedSpec='# 发布前检查清单\n## 背景\n请严格遵循以下流程，感谢阅读并谢谢配合。\n## 步骤\n'.concat('确认所有检查项全部通过后再继续发布，避免遗漏任何环境变量或密钥配置。'.repeat(5));
+  for (const nonPolite of [
+    'API 请求超时了，先申请一下权限再邀请测试账号',
+    '这个逻辑太麻烦了，最麻烦的是状态同步，怕麻烦就先重构',
+    '请严格按照规范输出 JSON，请注意不要遗漏字段，请确保测试通过',
+    '写这个功能太辛苦了，根本跑不通',
+    '感谢阅读本期文档，感谢使用本工具',
+    'Error: EACCES permission denied. Please run npm install',
+    'npm ERR! Missing script. Please check your package.json',
+    'Please follow these instructions and return valid JSON',
+    'Please note that this option is deprecated',
+    '我从来不说please，查清楚然后修复掉吧',
+    '我从来不说 please，也从不用 thanks',
+    'I never say please to an agent',
+    pastedEmail,
+    pastedSpec
+  ]) assert.equal(matchPolite(nonPolite),null,nonPolite);
 });

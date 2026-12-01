@@ -6,9 +6,23 @@ import { records, event, message, limitError, instant } from './io.mjs';
 
 const claudeControlRows = new Set(['last-prompt','custom-title','agent-name','api-request-shape','api-request-blob',
   'api-request','queue-operation','attachment','file-history-snapshot','atis-latch']);
+const nonHumanOrigin = /^(?:automation|automated|cron|scheduled|subagent|sub_agent|teammate|swarm|worker|timer|background|hook|mcp|exec|headless|sdk|system)$/i;
+
+function isNonHumanCodexMeta(p) {
+  const src = p.source;
+  if (typeof src === 'string' && /^(?:exec|mcp|automation|cron|scheduled|subagent|sub_agent|background|review|sdk)$/i.test(src)) return true;
+  if (src && typeof src === 'object' && Object.keys(src).some(k => /^(?:subagent|sub_agent|automation|cron|scheduled|exec|mcp|background|review)$/i.test(k))) return true;
+  if (typeof p.originator === 'string' && /(?:^|[_-])(?:exec|automation|cron|scheduled|mcp|subagent|worker|headless)(?:$|[_-])/i.test(p.originator)) return true;
+  return Boolean(p.automation_id || p.automationId || p.schedule_id || p.scheduleId || p.is_automation || p.isAutomation);
+}
 
 export async function chatLog(file, ctx) {
   let costState, fallbackTime;
+  const baseName = path.basename(file), dirName = path.basename(path.dirname(file));
+  if (dirName === 'subagents' || /^agent-[\w-]+\.jsonl$/i.test(baseName)) {
+    ctx.child = true;
+    if (dirName === 'subagents') ctx.owner = path.basename(path.dirname(path.dirname(file)));
+  }
   for await (const row of records(file)) {
     const msg = row.message ?? row.payload?.message ?? row.data?.message ?? row.payload ?? row;
     const time = row.timestamp ?? row.time ?? msg.timestamp ?? row.created_at;
@@ -22,18 +36,39 @@ export async function chatLog(file, ctx) {
     }
     if (row.type === 'session' || row.type === 'session_meta') {
       ctx.model = undefined;
-      ctx.session = row.id ?? msg.id ?? ctx.session;
+      const nextSession = row.id ?? msg.id ?? ctx.session;
+      if (!(ctx.child && ctx.owner && nextSession === ctx.owner)) ctx.session = nextSession;
       ctx.project = row.cwd ?? msg.cwd ?? ctx.project;
+      const parent = row.parentSessionId ?? row.parent_session_id ?? msg.parentSessionId ?? msg.parent_session_id;
+      if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
+      if (nonHumanOrigin.test(String(row.source ?? row.kind ?? msg.source ?? msg.kind ?? ''))) ctx.child = true;
       continue;
     }
     const session = row.sessionId ?? row.session_id ?? ctx.session;
-    if (session !== ctx.session) ctx.model = undefined;
-    ctx.session = session;
+    if (!(ctx.child && ctx.owner && session === ctx.owner)) {
+      if (session !== ctx.session) ctx.model = undefined;
+      ctx.session = session;
+    }
     ctx.project = row.cwd ?? msg.cwd ?? ctx.project;
     ctx.model = modelName(msg.model,row.model,ctx.model);
+    const parent = row.parentSessionId ?? row.parent_session_id;
+    if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
     const id = msg.id ?? row.uuid ?? row.id ?? fingerprint([time,msg]);
-    if (!row.isMeta && !row.isSidechain) message(ctx, {...msg, role: msg.role ?? row.type}, id, time);
-    else if (row.isSidechain && msg.role === 'assistant') message(ctx,msg,id,time);
+    const role = msg.role ?? row.type;
+    const nonHumanRow = Boolean(
+      row.isSidechain || row.isSubagent || row.is_subagent ||
+      row.isAutomated || row.is_automated || row.isSynthetic || row.is_synthetic ||
+      nonHumanOrigin.test(String(row.source ?? row.origin ?? ''))
+    );
+    if (row.isMeta) {
+      if (role === 'user' && plainText(msg.content ?? msg.text ?? msg.parts).trim()) ctx.filtered.shell_or_meta++;
+    } else if (!nonHumanRow) {
+      message(ctx, {...msg, role}, id, time);
+    } else if (role === 'assistant') {
+      message(ctx, msg, id, time);
+    } else if (role === 'user' && plainText(msg.content ?? msg.text ?? msg.parts).trim()) {
+      ctx.filtered.child_session++;
+    }
     if ((row.isApiErrorMessage || row.error || msg.error || row.type === 'error' || msg.stopReason === 'error') && limitError(row.error ?? msg.error ?? msg.errorMessage ?? msg.content ?? row)) event(ctx,'limit',id,time,1);
   }
   if (costState && !ctx.events.some(e=>e.kind === 'usage')) {
@@ -85,7 +120,7 @@ export async function codex(file,ctx) {
       ctx.session = p.id ?? ctx.session;
       const sub = p.source?.subagent ?? p.source?.sub_agent;
       ctx.owner = sub?.thread_spawn?.parent_thread_id ?? sub?.parent_thread_id ?? p.parent_thread_id;
-      ctx.child = !!sub || !!ctx.owner;
+      ctx.child = !!sub || !!ctx.owner || isNonHumanCodexMeta(p);
       ctx.project = p.cwd;
     } else if (row.type === 'turn_context') {
       turn = p.turn_id;
@@ -137,6 +172,10 @@ export async function antigravity(file,ctx) {
     const source = step.source ?? step.origin;
     const type = step.type ?? step.step_type ?? row.type;
     const input = step.user_input ?? step.userInput;
+    const parent = row.parent_conversation_id ?? row.parentConversationId ?? step.parent_conversation_id ?? step.parentConversationId ?? step.metadata?.parent_conversation_id ?? step.metadata?.parentConversationId;
+    if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
+    const convKind = row.conversation_kind ?? row.conversationKind ?? step.conversation_kind ?? step.metadata?.conversation_kind ?? step.metadata?.trigger_type ?? step.metadata?.triggerType ?? input?.trigger_type ?? input?.triggerType;
+    if (row.is_subagent || row.isSubagent || step.is_subagent || step.isSubagent || step.metadata?.is_subagent || step.metadata?.isSubagent || nonHumanOrigin.test(String(convKind ?? ''))) ctx.child = true;
     ctx.model = stepModel(input) ?? stepModel(step) ?? stepModel(step.metadata) ??
       stepModel(step.metadata?.modelUsage) ?? stepModel(row) ?? ctx.model;
     if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
@@ -162,6 +201,9 @@ export async function kimi(file,ctx) {
     const p = msg.payload ?? msg.data ?? msg;
     const time = row.timestamp ?? msg.timestamp;
     const id = row.id ?? fingerprint([index++,msg]);
+    const parent = row.parent_session_id ?? p.parent_session_id;
+    if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
+    if (p.is_subagent || msg.is_subagent || nonHumanOrigin.test(String(p.source ?? msg.source ?? ''))) ctx.child = true;
     ctx.model = modelName(p.model,ctx.model);
     if (msg.type === 'TurnBegin') event(ctx,'user',id,time,p.user_input);
     if (msg.type === 'ContentPart' || msg.type === 'TextPart') event(ctx,'reply',id,time,p);
@@ -181,12 +223,21 @@ export async function dsh(file,ctx) {
     if (row.type === 'session') {
       ctx.session = row.id ?? ctx.session;
       ctx.project = row.cwd;
+      const parent = row.parentId ?? row.parent_id ?? row.parentSessionId;
+      if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
+      if (row.automated || nonHumanOrigin.test(String(row.kind ?? row.source ?? ''))) ctx.child = true;
     } else if (row.type === 'request/header') ctx.model = modelName(d.header?.config?.model,ctx.model);
-    else if (row.type === 'user/message' && (!msg.source || msg.source.kind === 'user')) event(ctx,'user',id,time,msg.content);
-    else if (row.type === 'assistant/message') {
+    else if (row.type === 'user/message') {
+      if (!msg.source || msg.source.kind === 'user') event(ctx,'user',id,time,msg.content);
+      else if (plainText(msg.content).trim()) ctx.filtered.child_session++;
+    } else if (row.type === 'assistant/message') {
       ctx.model = modelName(msg.source?.model,msg.model,ctx.model);
       message(ctx,{...msg,role:'assistant',usage:d.usage ?? msg.usage},id,time);
     } else if (row.type === 'llm/retry' && limitError(d.failure)) event(ctx,'limit',d.retryId ?? id,time,1);
-    else if (row.type === 'message' && msg.role) message(ctx,msg,id,time);
+    else if (row.type === 'message' && msg.role) {
+      if (msg.role === 'user' && msg.source?.kind && msg.source.kind !== 'user') {
+        if (plainText(msg.content ?? msg.text ?? msg.parts).trim()) ctx.filtered.child_session++;
+      } else message(ctx,msg,id,time);
+    }
   }
 }

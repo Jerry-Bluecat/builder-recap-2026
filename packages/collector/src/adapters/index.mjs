@@ -15,6 +15,7 @@ export async function scan({home, env = home ? {} : process.env} = {}) {
   const results = [];
   const events = [];
   const cache = [];
+  const filtered = { child_session: 0, shell_or_meta: 0, a2a_or_automation: 0 };
   for (const agent of agents) {
     const details = {agent, status:'not_found',files_discovered:0,files_parsed:0,files_failed:0,
       rate_limit_supported:false,tool_usage_supported:false,missing_timestamps:0,errors:[]};
@@ -121,6 +122,7 @@ export async function scan({home, env = home ? {} : process.env} = {}) {
         }
         for (const e of ctx.events) events.push({...e,agent});
         for (const item of ctx.cache ?? []) cache.push(item);
+        for (const key of Object.keys(filtered)) filtered[key] += ctx.filtered[key] ?? 0;
         details.missing_timestamps += ctx.missingTime;
       } catch (e) {
         details.files_failed++;
@@ -131,5 +133,5 @@ export async function scan({home, env = home ? {} : process.env} = {}) {
     else if (details.files_parsed) details.status = 'ok';
     results.push(details);
   }
-  return {events,cache,adapters:results};
+  return {events,cache,adapters:results,filtered};
 }

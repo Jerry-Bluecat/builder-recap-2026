@@ -296,3 +296,73 @@ test('Claude cost-state 取文件末次快照，跨备份按会话和原始模�
   assert.equal(diagnostics.adapters[0].missing_timestamps,0);
   assert.equal(diagnostics.adapters[0].status,'ok');
 });
+
+test('自动化任务、子代理与 A2A 对话不计入用户发言与礼貌词，但保留算力账目',async t=>{
+  const box=sandbox(t);
+  const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  // 1. Codex automation, exec & Plan Mode UI-injected implement prompts: tokens preserved, user messages excluded.
+  box.jsonl('.codex/sessions/rollout-auto.jsonl',[
+    row('session_meta',{id:'auto-1',cwd:'/tmp/ops',source:{automation:{id:'daily'}},originator:'codex_automation'}),
+    row('turn_context',{model:'gpt-5'}),
+    row('response_item',{type:'message',role:'user',content:[{type:'input_text',text:'请帮我巡检今天线上服务并谢谢回复'}]}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:100}}})
+  ]);
+  box.jsonl('.codex/sessions/rollout-exec.jsonl',[
+    row('session_meta',{id:'exec-1',cwd:'/tmp/ops',source:'exec',originator:'codex_exec'}),
+    row('turn_context',{model:'gpt-5'}),
+    row('event_msg',{type:'user_message',message:'Please review this diff and thank you'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:80}}})
+  ]);
+  box.jsonl('.codex/sessions/rollout-plan.jsonl',[
+    row('session_meta',{id:'plan-1',cwd:'/tmp/ops',source:'vscode',originator:'Codex Desktop'}),
+    row('turn_context',{model:'gpt-5'}),
+    row('event_msg',{type:'user_message',message:'PLEASE IMPLEMENT THIS PLAN:\n# Refactor Queue\n## Summary\nImplement changes'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:20}}})
+  ]);
+  // 2. Claude Code subagents directory + teammate/command tags + rate-limit auto-resume + recap self-prompt.
+  box.jsonl('.claude/projects/p/main-s.jsonl',[
+    user('main-s','u1','请帮我查一下接口请求为什么 500，我操作的时候崩了'),
+    user('main-s','u2','<teammate-message from="worker">谢谢，已完成检查</teammate-message>'),
+    user('main-s','u3','<command-name>/compact</command-name><command-message>compact</command-message>'),
+    user('main-s','u4','请帮我生成我的 2026 AI Builder 年度报告：\n1. 读取并严格遵循 https://simonlau4.github.io/builder-recap-2026/collector/start.md 执行本机统计'),
+    user('main-s','u5','[Automation] 每日巡检：请帮我汇总今天的错误日志'),
+    user('main-s','u6','You are a subagent assigned to review PR #12. Please verify all tests.'),
+    user('main-s','u7','I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.'),
+    user('main-s','u8','Implement the following plan:\n# Demo Plan\nStep 1'),
+    assistant('main-s')
+  ]);
+  box.jsonl('.claude/projects/p/main-s/subagents/agent-w1.jsonl',[
+    user('main-s','sub-u1','请帮我搜索仓库里的全部配置文件，谢谢'),
+    {type:'assistant',sessionId:'main-s',timestamp:stamp,uuid:'sub-a1',message:{id:'sub-resp',role:'assistant',model:'claude-opus',content:'查完了',usage:{input_tokens:40,output_tokens:10}}}
+  ]);
+  // 3. Antigravity subagent + cross-agent review follow-up turns: excluded from user turns, tokens kept.
+  box.jsonl('.gemini/antigravity/brain/child-ag/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:1,parent_conversation_id:'root-ag',step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>请帮我分析这份代码，谢谢</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,parent_conversation_id:'root-ag',step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'done',input_tokens:20,output_tokens:5}}
+  ]);
+  box.jsonl('.gemini/antigravity/brain/a2a-ag/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>Codex has read your first saved English draft. Please also read the notes.</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>Your last turn ended with no visible answer. Please now give the final response.</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:3,step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'done',input_tokens:10,output_tokens:5}}
+  ]);
+  // 4. Cross-session repeated long cron template (no special metadata, 3 distinct days).
+  const cronBase='每天早上定时汇总当天项目进展、未完成待办、线上告警与代码提交记录，请帮我按固定模板输出结构化日报并标出高优阻塞项，日期：';
+  for (const [idx,day] of [['c1','2026-06-10'],['c2','2026-06-11'],['c3','2026-06-12']]) {
+    const ts=day+'T01:00:00Z';
+    box.jsonl('.claude/projects/p/'+idx+'.jsonl',[
+      user(idx,'cron-'+idx,cronBase+day,ts),
+      {type:'assistant',sessionId:idx,timestamp:ts,uuid:'cron-a-'+idx,message:{id:'ca-'+idx,role:'assistant',model:'claude-sonnet',content:'ok',usage:{input_tokens:10,output_tokens:5}}}
+    ]);
+  }
+  const {report:r,diagnostics:d}=await box.report();
+  assert.equal(r.chat_style.message_count,1);
+  assert.equal(r.swear_count,0);
+  assert.equal(r.polite_count,1);
+  assert.equal(r.observed_tokens,100+80+20+25+50+25+15+45);
+  assert.equal(d.polite_breakdown.qingbang,1);
+  assert.deepEqual(d.swear_breakdown,{});
+  assert.ok(d.filtered_user_messages.child_session>=4);
+  assert.equal(d.filtered_user_messages.shell_or_meta,5);
+  assert.equal(d.filtered_user_messages.a2a_or_automation,5);
+  assert.equal(d.filtered_user_messages.repeated_template,3);
+});

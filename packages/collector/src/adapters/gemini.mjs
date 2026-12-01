@@ -5,7 +5,7 @@ export async function gemini(file,ctx) {
   let messages = new Map();
   function metadata(meta) {
     ctx.session = meta.sessionId ?? ctx.session;
-    ctx.child = meta.kind === 'subagent';
+    ctx.child = /^(?:subagent|automation|scheduled|cron|headless|exec)$/i.test(String(meta.kind ?? ''));
     if (meta.messages) messages = new Map(meta.messages.map((m,i) => [m.id ?? i,m]));
   }
   if (file.endsWith('.json')) metadata(JSON.parse(fs.readFileSync(file,'utf8')));

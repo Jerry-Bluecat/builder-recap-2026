@@ -44,6 +44,8 @@ export function goose(file,ctx) {
       const s = sessions.get(id);
       ctx.session = id;
       ctx.project = s?.working_dir;
+      ctx.owner = s?.parent_id ?? s?.parent_session_id;
+      ctx.child = Boolean(ctx.owner || /^(?:subagent|scheduled|automation|cron|background)$/i.test(String(s?.session_type ?? '')));
       ctx.model = modelName(s?.model_config_json && JSON.parse(s.model_config_json)?.model_name,s?.model);
     }
     const ledger = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_ledger'").get();
