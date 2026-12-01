@@ -56,8 +56,18 @@ function authorize(req,row) {
   const match=/^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '');
   if (!match || !timingSafeEqual(Buffer.from(hash(match[1]),'hex'),Buffer.from(row.manage_token_hash,'hex'))) reject(403,'需要该报告的管理凭证');
 }
+function sanitizeTopProjects(report, changed = false) {
+  if (typeof report.top_project_name === 'string' && !report.top_project_name.trim()) report.top_project_name = null;
+  if (report.top_project_name === null) { delete report.top_projects; return; }
+  if (typeof report.top_project_name !== 'string') return;
+  if (!Array.isArray(report.top_projects) || !report.top_projects.length) return;
+  if (changed || report.top_projects[0].name !== report.top_project_name) {
+    report.top_projects = [{ ...report.top_projects[0], name: report.top_project_name }];
+  }
+}
 function view(row) {
   const report=JSON.parse(row.report);
+  sanitizeTopProjects(report, false);
   const p=report.builder_persona;
   return {report_id:row.report_id,display_name:row.display_name,visibility:row.visibility,
     created_at:row.created_at,updated_at:row.updated_at,report,persona_detail:{
@@ -102,9 +112,12 @@ export function createApi({dbPath='data/recap.db',rateLimit=120,windowMs=60_000}
         const key=req.headers['idempotency-key'] ?? null;
         if (key!==null && !/^[\x21-\x7e]{1,128}$/.test(key)) reject(400,'无效的幂等键');
         const digest=hash(JSON.stringify(canonical(obj)));
+        const stored=structuredClone(obj.report);
+        sanitizeTopProjects(stored, false);
+        valid(stored);
         const id=randomUUID(), token=randomBytes(32).toString('base64url'), at=new Date().toISOString();
         const inserted=db.prepare(`INSERT INTO reports(report_id,report,display_name,visibility,manage_token_hash,idempotency_key,payload_hash,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`).run(id,JSON.stringify(obj.report),obj.display_name ?? null,obj.visibility ?? 'unlisted',hash(token),key,digest,at,at);
+          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`).run(id,JSON.stringify(stored),obj.display_name ?? null,obj.visibility ?? 'unlisted',hash(token),key,digest,at,at);
         if (inserted.changes) return send(201,{report_id:id,view_url:'/r/'+id,manage_token:token,created_at:at,deduplicated:false});
         const row=db.prepare('SELECT report_id,payload_hash,created_at FROM reports WHERE idempotency_key=?').get(key);
         if (row?.payload_hash!==digest) reject(409,'幂等键已用于其他载荷');
@@ -127,6 +140,7 @@ export function createApi({dbPath='data/recap.db',rateLimit=120,windowMs=60_000}
       }
       const edit=await body(req);
       fields(edit,['display_name','visibility','top_project_name','chat_style','heatmap_stories']);metadata(edit);
+      if ('top_project_name' in edit && edit.top_project_name!==null && typeof edit.top_project_name!=='string') reject(400,'项目名必须为字符串或 null');
       // Read under the write lock after receiving the full payload. Concurrent edits compose.
       db.exec('BEGIN IMMEDIATE');
       let result;
@@ -134,7 +148,9 @@ export function createApi({dbPath='data/recap.db',rateLimit=120,windowMs=60_000}
         row=get(id);
         if (!row) reject(404,'报告不存在');
         const report=JSON.parse(row.report);
+        const projectChanged = 'top_project_name' in edit && edit.top_project_name !== report.top_project_name;
         for (const k of ['top_project_name','heatmap_stories']) if (k in edit) report[k]=edit[k];
+        if ('top_project_name' in edit) sanitizeTopProjects(report, projectChanged);
         if ('chat_style' in edit) {
           fields(edit.chat_style,['bubbles','summary']);
           for (const [k,v] of Object.entries(edit.chat_style)) {

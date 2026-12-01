@@ -1,4 +1,4 @@
-import { validateReport } from './data';
+import { sanitizeReportProjects, validateReport } from './data';
 import type { Draft, Report } from './types';
 
 /** Base64URL → UTF-8 → JSON. Accepts both `{ report }` and a bare report (what `collector save` writes). */
@@ -7,15 +7,15 @@ export function decodeHash(hash: string): Report {
   const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
   const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
   const obj = JSON.parse(text);
-  return validateReport(obj && typeof obj === 'object' && 'report' in obj ? obj.report : obj);
+  return sanitizeReportProjects(validateReport(obj && typeof obj === 'object' && 'report' in obj ? obj.report : obj));
 }
 
 export function parseFile(text: string): Report {
   const obj = JSON.parse(text);
-  return validateReport(obj && typeof obj === 'object' && 'report' in obj && !('schema_version' in obj) ? obj.report : obj);
+  return sanitizeReportProjects(validateReport(obj && typeof obj === 'object' && 'report' in obj && !('schema_version' in obj) ? obj.report : obj));
 }
 
-export const newDraft = (report: Report): Draft => ({ report: structuredClone(report), display_name: '', visibility: 'unlisted' });
+export const newDraft = (report: Report): Draft => ({ report: sanitizeReportProjects(report), display_name: '', visibility: 'unlisted' });
 
 /* The local draft stays in this tab only (sessionStorage), so a refresh does not lose edits. */
 const KEY = 'recap:draft';
@@ -25,7 +25,7 @@ export const session = {
       const raw = sessionStorage.getItem(KEY);
       if (!raw) return null;
       const d = JSON.parse(raw) as Draft;
-      validateReport(d.report);
+      d.report = sanitizeReportProjects(validateReport(d.report));
       return d;
     } catch { return null; }
   },
