@@ -3,13 +3,14 @@ import { Act, I } from '../components/Act';
 import { BadgeIcon, Emblem } from '../components/Svg';
 import { catalog, isLowSample, personaOf } from '../lib/data';
 import { useInView } from '../lib/hooks';
+import { PLAYSTYLE } from '../lib/labels';
 import type { Persona as P, PersonaDetail, Report } from '../lib/types';
 
 const POLES = catalog.axes;
 const AXES = [
-  { key: 'clock_night', axis: 'clock', l: 'D', r: 'N' },
-  { key: 'prompting_verbose', axis: 'prompting', l: 'B', r: 'V' },
-  { key: 'temperament_roast', axis: 'temperament', l: 'P', r: 'R' },
+  { key: 'clock_night', axis: 'clock', l: 'D', r: 'N', idx: 0 },
+  { key: 'prompting_verbose', axis: 'prompting', l: 'B', r: 'V', idx: 1 },
+  { key: 'temperament_roast', axis: 'temperament', l: 'P', r: 'R', idx: 2 },
 ] as const;
 const pole = (axis: string, l: string) => POLES[axis].poles[l] as { name: string; short: string; en: string };
 
@@ -21,6 +22,8 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const conf = Math.round(bp.confidence * 100);
   const insufficient = isLowSample(r);
+  const playstyle = bp.playstyle ? PLAYSTYLE[bp.playstyle] : null;
+  const weak = new Set(bp.weak_axes ?? []);
 
   if (insufficient) {
     const auto = r.automation;
@@ -88,7 +91,7 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
           <div className="axes rv" style={I(2)}>
             {AXES.map(a => {
               const v = bp.axis_scores[a.key];
-              const left = v < 0.5;
+              const left = bp.primary_code[a.idx] === a.l;
               const win = left ? a.l : a.r;
               return (
                 <div key={a.key} className="axis">
@@ -101,12 +104,25 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
                     <i className="axis-fill" style={{ left: seen ? (left ? v * 100 : 50) + '%' : '50%', width: seen ? Math.abs(v - 0.5) * 100 + '%' : 0 }} />
                     <b className="axis-dot" style={{ left: (seen ? v : 0.5) * 100 + '%' }} />
                   </div>
-                  <div className="axis-pct mono">{Math.round(Math.max(v, 1 - v) * 100)}% {pole(a.axis, win).short}</div>
+                  <div className="axis-pct mono">
+                    {Math.round(Math.max(v, 1 - v) * 100)}% {pole(a.axis, win).short}
+                    {a.axis === 'temperament' && weak.has('temperament') && <span className="axis-weak"> · 情绪克制，偏中性</span>}
+                  </div>
                 </div>
               );
             })}
-            <Craft r={r} seen={seen} />
+            <Craft r={r} seen={seen} weak={weak.has('craft')} />
           </div>
+
+          {playstyle && (
+            <div className="playstyle-card rv" style={I(2)}>
+              <div className="ps-head">
+                <span className="tag">实操流派 · {playstyle.tag}</span>
+                <b className="serif">{playstyle.name}</b>
+              </div>
+              <p>{playstyle.roast}</p>
+            </div>
+          )}
 
           <div className="roast rv" style={I(3)}>
             <span className="tag">临床画像</span>
@@ -142,7 +158,7 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
   );
 }
 
-function Craft({ r, seen }: { r: Report; seen: boolean }) {
+function Craft({ r, seen, weak }: { r: Report; seen: boolean; weak?: boolean }) {
   const a = r.builder_persona.axis_scores;
   const sum = a.craft_a + a.craft_f + a.craft_x || 1;
   const parts = [
@@ -151,7 +167,7 @@ function Craft({ r, seen }: { r: Report; seen: boolean }) {
   const win = r.builder_persona.primary_code[3];
   return (
     <div className="axis craft">
-      <div className="axis-lab"><span>{POLES.craft.label}</span><em>三选一</em><span /></div>
+      <div className="axis-lab"><span>{POLES.craft.label}</span><em>{weak ? '战法证据偏少' : '三选一'}</em><span /></div>
       <div className="craft-track">
         {parts.map(p => (
           <i key={p.k} className={p.k === win ? 'win' : ''} style={{ flexGrow: seen ? p.v : 1 }}>

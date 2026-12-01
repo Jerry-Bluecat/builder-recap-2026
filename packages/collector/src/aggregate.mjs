@@ -1,5 +1,5 @@
 import { heatmap, histogram, clockScore, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
-import { toolBucket, fingerprint, humanProse, templateSignature, isAskBackTool, hasGuardRule } from './clean.mjs';
+import { toolBucket, fingerprint, humanProse, templateSignature, isAskBackTool, hasGuardRule, temperamentVote, craftVote } from './clean.mjs';
 import { modelInfo, modelName } from './pricing.mjs';
 import { persona } from './persona.mjs';
 import { validateReport } from './validate.mjs';
@@ -115,6 +115,13 @@ function stats(map,key) {
   return map.get(key);
 }
 
+function medianNum(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a,b)=>a-b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid-1] + sorted[mid]) / 2;
+}
+
 function streakStats(dateSet) {
   const dates=[...dateSet].sort();
   let last=0,streak=0,longest=0,peakMonth=null;
@@ -157,10 +164,14 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const byAgent = new Map(), byModel = new Map(), projects = new Map(), claudeDays = new Map();
   const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map(), waterReasons = new Map(), askIds = new Set();
   const buckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
+  const humanBuckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
+  const humanCharLens = [], humanTurnsByRoot = new Map();
+  const craftIntent = [0,0,0];
   let assistant_chars=0,user_chars=0,swear_count=0,polite_count=0,short=0,questions=0,english=0,night=0;
   let hits=0, cost=0, flagship=0, latest=null, latestScore=-1;
   let unpriced=0, autoTokens=0, humanLate=0, autoLate=0, repeatedFiltered=0, childHistoryFiltered=0;
   let operateFalseSwears=0, politeWaterCount=0, guardRules=0, abortedRuns=0;
+  let sumR=0, sumP=0, longInputsOver800=0;
   function resolveAuto(physical, isChild) {
     const own = autoPhysical.get(physical);
     if (own && (own.automated || own.confidence > 0)) return own.automated;
@@ -228,7 +239,9 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       if (info.flagship) flagship+=total;
       if (e.agent==='claude-code') count(claudeDays,JSON.stringify([time.date,e.model]),total);
     } else if (e.kind==='tool') {
-      buckets[toolBucket(e.value)]++;
+      const tb=toolBucket(e.value);
+      buckets[tb]++;
+      if (!isAuto) humanBuckets[tb]++;
       if (isAskBackTool(e.value) && e.callId) askIds.add(JSON.stringify([e.agent,e.session,e.callId]));
     } else if (e.kind==='limit') hits++;
     else if (e.kind==='reply') { if (!isAuto) assistant_chars+=e.value; }
@@ -242,19 +255,27 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       }
       humanDays.add(time.date);
       users.push({...time,value:e.value});
+      count(humanTurnsByRoot,owner);
       if (time.hour<6) humanLate++;
       asiaHours[(new Date(e.at).getUTCHours()+8)%24]++;
       const len=[...e.value].length;
+      humanCharLens.push(len);
+      if (len>800) longInputsOver800++;
       user_chars+=len;
       if (len<=20) short++;
       if (/[?？]|为什么|怎么|能否/.test(e.value)) questions++;
       if (/[a-z]/i.test(e.value) && (e.value.match(/[a-z]/gi)?.length ?? 0)>len/2) english++;
       const politeKind = matchPolite(e.value);
+      const isPolite = Boolean(politeKind);
       if (politeKind) { polite_count++; count(politeBreakdown, politeKind); }
       else if (RAW_POLITE_RE.test(e.value)) { politeWaterCount++; count(waterReasons,politeWaterReason(e.value)); }
       const swears=matchSwears(e.value);
       swear_count+=swears.length;
       operateFalseSwears+=matchOperateFalseSwears(e.value).length;
+      const tv=temperamentVote(e.value,swears.length,isPolite);
+      sumR+=tv.r; sumP+=tv.p;
+      const cv=craftVote(e.value);
+      craftIntent[0]+=cv[0]; craftIntent[1]+=cv[1]; craftIntent[2]+=cv[2];
       for (const word of swears) count(swearWords,word.toLowerCase());
       if (swears.length && e.model) count(swearModels,info.family,swears.length);
       if (time.hour>=2 && time.hour*60+time.minute<330) night++;
@@ -322,14 +343,14 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     polite_water_top:ranked(waterReasons)[0]?.[0] ?? null,
     ask_back_count:askIds.size
   };
-  const report={schema_version:1,collector_version:'1.0.0',year,generated_at:now.toISOString(),timezone,
+  const report={schema_version:1,collector_version:'1.1.0',year,generated_at:now.toISOString(),timezone,
     coverage_end:[year+'-12-31',local(now).date].sort()[0],coverage,
     agents:order(byAgent).map(([agent,s])=>({agent,sessions:s.sessions.size,observed_tokens:s.tokens})),
     first_session_date:dates[0] ?? null,active_days:days.size,longest_streak_days:longest,streak_peak_month:peakMonth,total_sessions:sessions.size,
     observed_tokens:observed,recovered_tokens:recovered,total_tokens:total,estimated_usd:+cost.toFixed(4),pricing_version:'indicative-v1',
     flagship_token_share:share(flagship,total),user_chars,assistant_chars,swear_count,swear_top_word:ranked(swearWords)[0]?.[0] ?? null,
     swear_top_model:ranked(swearModels)[0]?.[0] ?? null,polite_count,top_phrases:ranked(phrases).slice(0,5).map(([id,count])=>({id,count})),
-    chat_style:{message_count:n,avg_chars:Math.round(user_chars/(n||1)),short_share:share(short,n),question_share:share(questions,n),english_share:share(english,n),polite_share:share(polite_count,n),sample_sufficient:n>=15},
+    chat_style:{message_count:n,avg_chars:Math.round(user_chars/(n||1)),median_chars:Math.round(medianNum(humanCharLens)),short_share:share(short,n),question_share:share(questions,n),english_share:share(english,n),polite_share:share(polite_count,n),sample_sufficient:n>=15},
     tool_usage:{supported:coverage.tool_usage_supported,total_calls:Object.values(buckets).reduce((a,b)=>a+b,0),buckets},
     heatmap_7x24,heatmap_cell_intents,heatmap_stories,top_model:top?.family ?? null,top_model_short:top?.family ?? null,
     top_model_share:top?.share ?? 0,top_model_sessions:top?.sessions ?? 0,top_model_days:top?.days ?? 0,min_model:min?.family ?? null,
@@ -339,7 +360,17 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     ...(topProjects.length ? {top_projects:topProjects} : {}),latest_build:latest,
     night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,vibe_notes,
     months:months.map(m=>({month:m.month,tokens:m.tokens,sessions:m.sessions.size,top_camp:ranked(m.camps)[0]?.[0] ?? 'other',top_model:ranked(m.models)[0]?.[0] ?? null}))};
-  report.builder_persona=persona(report,phrases);
+  const humanTurns = [...humanTurnsByRoot.values()];
+  const personaSignals = {
+    temperament: { sumR, sumP },
+    craftIntent,
+    humanTools: humanBuckets,
+    longInputsOver800,
+    humanSessionCount: humanTurns.length,
+    medianHumanTurns: medianNum(humanTurns),
+    pctHumanSessionsLe3: humanTurns.length ? humanTurns.filter(t=>t<=3).length / humanTurns.length : 0
+  };
+  report.builder_persona=persona(report,phrases,personaSignals);
   if (bubbles.length>=3) report.chat_style.bubbles=bubbles;
   if (n>=15) {
     const code=report.builder_persona.primary_code;

@@ -71,29 +71,29 @@
 
 采集器内置 [builder-personas.json](../data/builder-personas.json) 的 24 型定义，依据真实统计特征做确定性计算（零随机、可单元测试复现）：
 
-### 1. 4 轴归一化指标（均映射到 `[0, 1]`）
+### 1. 4 轴归一化指标（均映射到 `[0, 1]`，仅基于剥离后台自动化后的真人发言）
 1. **Clock（作息轴 `D` ↔ `N`，`clock_score` 越大越偏 `N`）**：
    - 令 `late_night_share = sum(00:00..05:59 消息) / total_messages`（由 `heatmap_7x24` 算出），`evening_share = sum(22:00..23:59 消息) / total_messages`。
    - `clock_score = clamp01((late_night_share * 2.6 + evening_share * 0.9) / 0.75)`；阈值 `>= 0.5` 为 `N`，否则 `D`。
+   - 同公式分别算纯真人与混算热力图，用于判定 `automation.clock_flipped`（熬夜真伪鉴定）。
 2. **Prompting（发令轴 `B` ↔ `V`，`prompting_score` 越大越偏 `V`）**：
-   - `len_norm = clamp01((avg_chars - 12) / 78)`；`long_tendency = 1 - short_share`。
+   - 使用去壳真人发言的码点中位数 `median_chars`（旧报告缺省时回退 `avg_chars`），防止单条长贴附件翻转话量轴：
+   - `len_norm = clamp01((median_chars - 12) / 78)`；`long_tendency = 1 - short_share`。
    - `prompting_score = clamp01(0.6 * len_norm + 0.4 * long_tendency)`；阈值 `>= 0.5` 为 `V`，否则 `B`。
 3. **Temperament（情绪轴 `P` ↔ `R`，`temperament_score` 越大越偏 `R`）**：
-   - `swear_rate = swear_count / max(messages, 1)`，`redo_rate = phrase("redo") / max(messages, 1)`，`go_rate = phrase("go") / max(messages, 1)`。
-   - `roast_raw = clamp01(swear_rate * 14 + redo_rate * 2.2 + go_rate * 0.8)`；`polite_raw = clamp01(polite_share * 3.5)`。
-   - `temperament_score = clamp01(0.5 + (roast_raw - polite_raw) * 0.65)`；阈值 `>= 0.5` 为 `R`，否则 `P`。
-4. **Craft（战法 3 选 1：`A` / `F` / `X`，结合意图 + 工具调用画像）**：
-   - 意图信号：
-     - `intentA = phrase(plan + clean + locate + better + why)`
-     - `intentF = phrase(go + ship + ui + shot)`
-     - `intentX = phrase(bug + test + redo)`
-   - 若 `tool_usage.supported === true`（至少有带工具日志的适配器贡献样本），按 `0.70 × 意图占比 + 0.30 × 工具占比` 融合：
-     - `toolA = read_explore + subagent`，`toolF = edit_write + web_search`，`toolX = bash_exec`（且 `rate_limit_hits >= 5` 时对 `X` 额外加权 `+0.04`）。
-   - 三者归一化后取最大项为 `craft`（并列时按 `A > F > X` 确定性打破平局）。
+   - 逐条真人消息独立打分：真实粗口/明确指责记 `r_i = 1`，明确要求返工/推倒记 `r_i = 0.5`（普通推进如「继续」记 `0`）；脱水礼貌表达记 `p_i = 1`。
+   - `temperament_score = clamp01(0.5 + 0.5 * Σ(r_i - p_i) / (Σ(r_i + p_i) + 4))`；阈值 `> 0.5` 为 `R`，`<= 0.5` 为 `P`（前端与长图统一按已存 `primary_code[2]` 展示胜侧）。
+   - 当 `Σ(r_i + p_i) < 6` 或 `|T - 0.5| < 0.04` 时标记弱情绪轴。
+4. **Craft（战法 3 选 1：`A` / `F` / `X`，去 `bash_exec` 与 429 偏置）**：
+   - 每条真人消息总票最多 `1`（跨类平分），覆盖设计/调研/测算（`A`）、UI/发版/文案/导出（`F`）、排错/测试/返工（`X`）。
+   - 仅使用真人 turn 下语义明确的工具（`A = read_explore + subagent`、`F = edit_write + web_search`，不含通用 `bash_exec` / `other`）做受限微调，上限受意图领先差约束、不得翻转显式胜者；无意图时保留中性向量并标记弱战法轴。
+   - 归一化后取最大项为 `craft`（并列按 `A > F > X` 打破平局）。
+5. **实操流派副标签（`playstyle`，至多 1 枚，真人有效发言 `< 15` 条时置空）**：
+   - 按强证据优先级依次匹配：`auto_foreman`（赛博包工头）→ `gate_warden`（门禁守卫派）→ `context_feeder`（资料投喂派）→ `swarm_conductor`（子代理编排派）→ `deep_diver`（深度对话派）→ `quick_draw`（快闪问答派）。
 
 ### 2. 最近邻匹配、Schema 映射与副人格
 - 6 维特征向量对应 `builder_persona.axis_scores` 字段：`[clock_night, prompting_verbose, temperament_roast, craft_a, craft_f, craft_x]`：
-  - **主画像 `primary_code`**：由 4 轴判定得到精确 4 字母代码（如 `NBRF`），并计算该向量与主画像 `prototype_vector` 的余弦/距离匹配度 `confidence`（映射到 `0.68–0.99`）。
+  - **主画像 `primary_code`**：由 4 轴判定得到精确 4 字母代码（如 `NBRF`），并计算该向量与主画像 `prototype_vector` 的余弦/距离匹配度 `confidence`（映射到 `0.68–0.99`）。真人有效发言 `< 15` 条时 `chat_style.sample_sufficient = false`，界面整卡替换为「真人样本不足」。
   - **副人格 `secondary_code`（隐藏面）**：在剩余 23 个画像中计算加权欧氏距离最近的一个，作为「深夜/换档时的隐藏人格」展示。
   - **10 枚稀有徽章 `badges[]`**（按以下优先级与确定性阈值触发，返回全部命中徽章）：
     1. `token_burner`：`total_tokens >= 10_000_000_000`（100 亿 Token）
@@ -103,7 +103,7 @@
     5. `iron_streak`：`longest_streak_days >= 100`（100 天连击）
     6. `multi_agent_juggler`：`agents.filter(a => a.sessions > 0).length >= 3`
     7. `monolith_devotee`：`top_project_share >= 0.65 && total_projects >= 2`
-    8. `cyber_saint`：`polite_count >= 80 && swear_count <= 5`
+    8. `cyber_saint`：`polite_count >= 80 && swear_count <= 5 && temperament_roast < 0.5`
     9. `poetic_roaster`：`swear_count >= 30`
     10. `bilingual_coder`：`chat_style.message_count >= 20 && chat_style.english_share >= 0.20 && chat_style.english_share <= 0.80`
 

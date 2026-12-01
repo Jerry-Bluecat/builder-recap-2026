@@ -2,13 +2,15 @@ export type Intent = 'bug' | 'why' | 'ui' | 'go' | 'redo' | 'plan' | 'test' | 'c
 export type SlotType = 'peak' | 'deep_night' | 'weekend_burst' | 'workday_sprint';
 export type Visibility = 'unlisted' | 'public' | 'private';
 export type Camp = 'claude' | 'codex' | 'antigravity' | 'gemini-cli' | 'dsh' | 'pi' | 'kimi' | 'opencode' | 'goose' | 'codebuddy' | 'workbuddy' | 'qoder' | 'other';
+export type PlaystyleId = 'auto_foreman' | 'gate_warden' | 'context_feeder' | 'swarm_conductor' | 'deep_diver' | 'quick_draw';
+export type AxisName = 'clock' | 'prompting' | 'temperament' | 'craft';
 
 export interface HeatmapStory {
   slot_type: SlotType; day: number; hour: number; count: number;
   top_intent: Intent | null; quote?: string; caption: string;
 }
 export interface ChatStyle {
-  message_count: number; avg_chars: number; short_share: number; question_share: number;
+  message_count: number; avg_chars: number; median_chars?: number; short_share: number; question_share: number;
   english_share: number; polite_share: number; sample_sufficient?: boolean; bubbles?: string[]; summary?: string;
 }
 export interface AutomationStats {
@@ -43,6 +45,8 @@ export interface Report {
     primary_code: string; secondary_code: string; confidence: number;
     axis_scores: { clock_night: number; prompting_verbose: number; temperament_roast: number; craft_a: number; craft_f: number; craft_x: number };
     badges: string[];
+    playstyle?: PlaystyleId | null;
+    weak_axes?: AxisName[];
   };
   top_model: string | null; top_model_short: string | null; top_model_share: number; top_model_sessions: number; top_model_days: number;
   min_model: string | null; min_model_sessions: number; active_model_count: number;

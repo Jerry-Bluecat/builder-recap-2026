@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { heatmap, histogram, timezoneEasterEgg } from '../src/heatmap.mjs';
 import { modelInfo } from '../src/pricing.mjs';
 import { persona } from '../src/persona.mjs';
-import { safeSamples,toolBucket } from '../src/clean.mjs';
-import { matchSwears, matchOperateFalseSwears, matchPolite } from '../src/aggregate.mjs';
+import { safeSamples, toolBucket, temperamentVote, craftVote } from '../src/clean.mjs';
+import { aggregate, matchSwears, matchOperateFalseSwears, matchPolite } from '../src/aggregate.mjs';
 import { validateReport } from '../src/validate.mjs';
 import sample from '../../../fixtures/sample-report.json' with {type:'json'};
 import catalog from '../../../data/builder-personas.json' with {type:'json'};
@@ -40,6 +40,8 @@ test('样本只保留真实的可识别短句，过滤路径、客户、人名�
 test('24 型可由其四轴稳定命中，副人格独立，置信度与距离落在规定区间',()=>{
   const codes=new Set();
   for (const p of catalog.personas) {
+    const craftSum=p.prototype_vector.slice(3).reduce((a,b)=>a+b,0);
+    assert.ok(Math.abs(craftSum-1)<1e-6,`${p.code} craft vector sum=${craftSum}`);
     const [clock,prompt,temper,craft]=p.code;
     const r=structuredClone(sample);
     r.heatmap_7x24=histogram();r.heatmap_7x24[0][clock==='N'?2:12]=100;
@@ -53,26 +55,54 @@ test('24 型可由其四轴稳定命中，副人格独立，置信度与距离�
   }
   assert.equal(codes.size,24);
 });
-test('craft 平局顺序、70/30 融合和限额 +0.04',()=>{
+test('craft 去 Bash/429 偏置、受限语义工具辅助不翻转显式胜者、零意图保持中性与平局顺序',()=>{
   const r=structuredClone(sample);
-  r.tool_usage.buckets={read_explore:0,edit_write:0,bash_exec:10,subagent:0,web_search:0,other:0};
+  r.tool_usage.supported=true;
+  r.tool_usage.buckets={read_explore:0,edit_write:0,bash_exec:200,subagent:0,web_search:0,other:50};
   r.rate_limit_hits=4;
-  let result=persona(r,new Map([['plan',10]]));
-  assert.equal(result.axis_scores.craft_a,0.7);assert.equal(result.axis_scores.craft_x,0.3);
-  r.rate_limit_hits=5;result=persona(r,new Map([['plan',10]]));
-  assert.ok(Math.abs(result.axis_scores.craft_x-0.34/1.04)<1e-6);
+  const r1=persona(r,new Map([['plan',10]]),{craftIntent:[10,0,0]});
+  r.rate_limit_hits=50;
+  const r2=persona(r,new Map([['plan',10]]),{craftIntent:[10,0,0]});
+  assert.deepEqual(r1.axis_scores,r2.axis_scores);
+  assert.equal(r2.axis_scores.craft_a,1);assert.equal(r2.axis_scores.craft_x,0);
+  // 显式胜者 A 领先 F 4 票，即便工具全为 edit_write 也不得翻转主型
+  r.tool_usage.buckets={read_explore:0,edit_write:500,bash_exec:0,subagent:0,web_search:0,other:0};
+  const noFlip=persona(r,new Map(),{craftIntent:[10,6,4],humanTools:r.tool_usage.buckets});
+  assert.equal(noFlip.primary_code[3],'A');
+  // 前两名打平（A=5, X=5）而 F=4 排第三时，edit_write 不得把第三名 F 推上第一
+  const noPromote3rd=persona(r,new Map(),{craftIntent:[5,4,5],humanTools:r.tool_usage.buckets});
+  assert.equal(noPromote3rd.primary_code[3],'A');
+  // 意图打平时语义工具可温和破平
+  const tieBreak=persona(r,new Map(),{craftIntent:[5,5,0],humanTools:r.tool_usage.buckets});
+  assert.equal(tieBreak.primary_code[3],'F');
+  // 无意图时保留中性向量并标记弱轴
+  const empty=persona(r,new Map(),{craftIntent:[0,0,0],humanTools:r.tool_usage.buckets});
+  assert.ok(Math.abs(empty.axis_scores.craft_a-1/3)<1e-4 && empty.weak_axes.includes('craft'));
+  // 无工具时确定性平局顺序 A > F > X
   r.tool_usage.supported=false;
   assert.equal(persona(r,new Map([['test',1],['ship',1],['why',1]])).primary_code[3],'A');
   assert.equal(persona(r,new Map([['test',1],['ship',1]])).primary_code[3],'F');
 });
-test('十枚徽章的触发阈值与完整展示顺序',()=>{
+test('十枚徽章的触发阈值、完整展示顺序与 cyber_saint 零精分校验',()=>{
   const r={...structuredClone(sample),total_tokens:10_000_000_000,flagship_token_share:.7,rate_limit_hits:10,night_owl_share:.12,
     longest_streak_days:100,top_project_share:.65,total_projects:2,polite_count:80,swear_count:5};
-  r.chat_style={...r.chat_style,message_count:20,english_share:.2};
-  assert.deepEqual(persona(r).badges,['token_burner','flagship_loyalist','rate_limit_regular','la_4am','iron_streak','multi_agent_juggler','monolith_devotee','cyber_saint','bilingual_coder']);
+  r.chat_style={...r.chat_style,message_count:100,english_share:.2,polite_share:.8};
+  // P 档（T < 0.5）：解锁 cyber_saint
+  const pRes=persona(r,new Map(),{temperament:{sumR:5,sumP:80}});
+  assert.equal(pRes.primary_code[2],'P');
+  assert.deepEqual(pRes.badges,['token_burner','flagship_loyalist','rate_limit_regular','la_4am','iron_streak','multi_agent_juggler','monolith_devotee','cyber_saint','bilingual_coder']);
+  // 平局（T === 0.5 -> P）与 R 档（T > 0.5 -> R）：均不发 cyber_saint
+  const tieRes=persona(r,new Map(),{temperament:{sumR:80,sumP:80}});
+  assert.equal(tieRes.primary_code[2],'P');
+  assert.equal(tieRes.axis_scores.temperament_roast,0.5);
+  assert.ok(!tieRes.badges.includes('cyber_saint'));
+  const rRes=persona(r,new Map(),{temperament:{sumR:85,sumP:80}});
+  assert.equal(rRes.primary_code[2],'R');
+  assert.ok(!rRes.badges.includes('cyber_saint'));
+  // 边界未达标归零
   Object.assign(r,{total_tokens:9_999_999_999,rate_limit_hits:null,night_owl_share:0,longest_streak_days:99,agents:[],total_projects:1,swear_count:30,flagship_token_share:.69});
-  assert.deepEqual(persona(r).badges,['poetic_roaster','bilingual_coder']);
-  r.swear_count=29;r.chat_style.english_share=.81;assert.deepEqual(persona(r).badges,[]);
+  assert.deepEqual(persona(r,new Map(),{temperament:{sumR:30,sumP:0}}).badges,['poetic_roaster','bilingual_coder']);
+  r.swear_count=29;r.chat_style.english_share=.81;assert.deepEqual(persona(r,new Map(),{temperament:{sumR:29,sumP:0}}).badges,[]);
 });
 test('严格 Schema（嵌套类型、未知键、日历时间、Unicode 长度、正则、枚举）及账面独立校验',()=>{
   validateReport(sample);
@@ -89,6 +119,7 @@ test('严格 Schema（嵌套类型、未知键、日历时间、Unicode 长度�
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:3,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5,guard_rules:3};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:r.active_days+1,human_longest_streak_days:5};},
+    r=>{r.builder_persona.playstyle='unknown_style';},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:1,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};}
   ];
   for (const mutate of invalid) {const r=structuredClone(sample);mutate(r);assert.throws(()=>validateReport(r),undefined,String(mutate));}
@@ -207,11 +238,12 @@ test('国粹匹配过滤技能标识符、链接、代码、引用词例与中�
     '刚才语音识别成 shop that shit 了，应该是 stop that shit',
     '为什么报告里显示“shit”，我从来没有说过shit',
     '执行 `echo no-shit` 看下输出',
+    '我操作了一下界面，又让我操控台和操盘手一起操心操办操持',
     '你先别动，我操作一下这个表单',
     '帮我操作一下并让我操控这个按钮，别让我操心了',
     '这个活动是我操盘和操办的，我操刀重写一版',
-    '把我妈的手机号和老妈的生日脱敏掉，大妈的广场舞别算脏话',
     '妈妈的手机和老妈的生日日程',
+    '把我妈的手机号和老妈的生日脱敏掉，大妈的广场舞别算脏话',
     "文档里把 'shit' 这个词删掉",
     '读取 foo__bar.shit 和 a--b/c.fuck 路径以及 shit.js 文件',
     '```js\n// 未闭合代码围栏里的 shit 不应误计',
@@ -275,4 +307,72 @@ test('礼貌用语区分真实人情味与裸请字、吐槽麻烦、报错、�
     pastedEmail,
     pastedSpec
   ]) assert.equal(matchPolite(nonPolite),null,nonPolite);
+});
+
+test('跨客户端稳定性与单附件抗翻转：同批真人对话换端、叠 Bash/429、夜间自动化和大附件仍稳守主型',()=>{
+  const baseDay=Date.UTC(2026,5,10,3,0,0); // 11:00 Asia/Shanghai
+  const humanEvents=[];
+  for (let i=0;i<20;i++) {
+    humanEvents.push({kind:'user',id:'u'+i,at:baseDay+i*60000,value:'谢谢，先拆解一下架构方案',session:'h1',agent:'claude-code',sourceConfidence:3});
+  }
+  const claudeScan={
+    events:[...humanEvents,...Array.from({length:80},(_,i)=>({kind:'tool',id:'e'+i,at:baseDay+i*1000,value:'edit_write',session:'h1',agent:'claude-code'}))],
+    cache:[],adapters:[{agent:'claude-code',status:'ok',files_discovered:1,files_parsed:1,files_failed:0,tool_usage_supported:true,rate_limit_supported:true}]
+  };
+  const codexEvents=[
+    ...humanEvents.map(e=>({...e,agent:'codex'})),
+    // 1 条 12,000 字巨型附件，拉爆 avg_chars 但不翻转 median_chars -> B
+    {kind:'user',id:'giant',at:baseDay+21*60000,value:'分析这个方案：'+'甲'.repeat(12000),session:'h1',agent:'codex',sourceConfidence:3},
+    // 200 次 bash_exec + 25 次 429 限流，不把 A 扭曲成 X
+    ...Array.from({length:200},(_,i)=>({kind:'tool',id:'b'+i,at:baseDay+i*1000,value:'exec_command',session:'h1',agent:'codex'})),
+    ...Array.from({length:25},(_,i)=>({kind:'limit',id:'l'+i,at:baseDay+i*1000,value:1,session:'h1',agent:'codex'})),
+    // 40 轮凌晨 03:00 自动化，不把 D 扭曲成 N
+    ...Array.from({length:40},(_,i)=>({kind:'user',id:'a'+i,at:Date.UTC(2026,5,9,19,i,0),value:'凌晨自动巡检',session:'auto-'+i,agent:'codex',automated:true,sourceConfidence:3}))
+  ];
+  const codexScan={
+    events:codexEvents,cache:[],adapters:[{agent:'codex',status:'ok',files_discovered:1,files_parsed:1,files_failed:0,tool_usage_supported:true,rate_limit_supported:true}]
+  };
+  const r1=aggregate(claudeScan,{year:2026,timezone:'Asia/Shanghai'}).report;
+  const r2=aggregate(codexScan,{year:2026,timezone:'Asia/Shanghai'}).report;
+  assert.equal(r1.builder_persona.primary_code,'DBPA');
+  assert.equal(r2.builder_persona.primary_code,'DBPA');
+  assert.ok(r2.chat_style.avg_chars>500 && r2.chat_style.median_chars<=20);
+  assert.equal(r2.automation.clock_flipped,true);
+  // 现代全场景目标投票：每条消息总票不超过 1，普通推进「继续」记 0 情绪 0 战法
+  assert.deepEqual(temperamentVote('继续，帮我核对一下',0,false),{r:0,p:0});
+  assert.deepEqual(temperamentVote('麻烦重写一下，刚刚没生效',0,true),{r:0.5,p:1});
+  assert.deepEqual(craftVote('继续'),[0,0,0]);
+  const split=craftVote('拆解竞品方案顺手把海报文案改完再排查报错');
+  assert.ok(Math.abs(split[0]+split[1]+split[2]-1)<1e-9);
+});
+
+test('6 种正交实操流派优先级、门禁不看追问、深度与快闪互斥及样本不足置空',()=>{
+  const base=structuredClone(sample);
+  base.chat_style={...base.chat_style,message_count:50,avg_chars:20,median_chars:20,sample_sufficient:true};
+  base.automation={human_only_sessions:50,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:20,human_longest_streak_days:5,guard_rules:0,aborted_runs:0};
+  base.vibe_notes={operate_false_swears:0,polite_water_count:0,polite_water_top:null,ask_back_count:200};
+  base.tool_usage={supported:true,total_calls:100,buckets:{read_explore:50,edit_write:50,bash_exec:0,web_search:0,subagent:0,other:0}};
+  const noTools={read_explore:50,edit_write:50,bash_exec:0,web_search:0,subagent:0,other:0};
+
+  // 1. 仅 ask_back_count=200、guard_rules=0 不得触发 gate_warden
+  assert.equal(persona(base,new Map(),{humanTools:noTools}).playstyle,null);
+  // 2. auto_foreman（>=35% 且 >=20 场）
+  const r1=structuredClone(base); r1.total_sessions=50; r1.automation.auto_only_sessions=20; r1.automation.human_only_sessions=30;
+  assert.equal(persona(r1,new Map(),{humanTools:noTools}).playstyle,'auto_foreman');
+  // 3. gate_warden（仅由 guard_rules >=20 且 >=25% 触发）
+  const r2=structuredClone(base); r2.automation.messages=60; r2.automation.guard_rules=20;
+  assert.equal(persona(r2,new Map(),{humanTools:noTools}).playstyle,'gate_warden');
+  // 4. context_feeder（>800 >=15 轮且 avg/median >=4）
+  const r3=structuredClone(base); r3.chat_style.avg_chars=120; r3.chat_style.median_chars=25;
+  assert.equal(persona(r3,new Map(),{humanTools:noTools,longInputsOver800:15}).playstyle,'context_feeder');
+  // 5. swarm_conductor（>=50 或 >=20 且 >=8%）
+  assert.equal(persona(base,new Map(),{humanTools:{...noTools,subagent:20}}).playstyle,'swarm_conductor');
+  assert.equal(persona(base,new Map(),{humanTools:{read_explore:500,edit_write:500,bash_exec:0,web_search:0,subagent:20,other:0}}).playstyle,null);
+  assert.equal(persona(base,new Map(),{humanTools:{read_explore:500,edit_write:500,bash_exec:0,web_search:0,subagent:50,other:0}}).playstyle,'swarm_conductor');
+  // 6. deep_diver 与 quick_draw 使用同分布中位轮次，互斥
+  assert.equal(persona(base,new Map(),{humanTools:noTools,humanSessionCount:15,medianHumanTurns:20,pctHumanSessionsLe3:0.1}).playstyle,'deep_diver');
+  assert.equal(persona(base,new Map(),{humanTools:noTools,humanSessionCount:30,medianHumanTurns:3,pctHumanSessionsLe3:0.65}).playstyle,'quick_draw');
+  // 7. 真人样本不足时一律返回 null
+  const rLow=structuredClone(r1); rLow.chat_style.message_count=14; rLow.chat_style.sample_sufficient=false;
+  assert.equal(persona(rLow,new Map(),{humanTools:{...noTools,subagent:100}}).playstyle,null);
 });

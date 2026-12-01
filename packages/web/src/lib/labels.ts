@@ -1,4 +1,13 @@
-import type { Camp, Intent, SlotType } from './types';
+import type { Camp, Intent, PlaystyleId, SlotType } from './types';
+
+export const PLAYSTYLE: Record<PlaystyleId, { name: string; tag: string; roast: string }> = {
+  auto_foreman: { name: '赛博包工头', tag: '后台托管流', roast: '自己只管立规矩和看回执，脏活累活全外包给后台自动化。' },
+  gate_warden: { name: '门禁守卫派', tag: '边界风控流', roast: '宁可让任务原地停跑，也绝不放任 AI 没验收就乱动线上。' },
+  context_feeder: { name: '资料投喂派', tag: '整篇喂料流', roast: '自己惜字如金，一出手就是动辄上千字原文砸进框里让 AI 拆账。' },
+  swarm_conductor: { name: '子代理编排派', tag: '多兵团协作', roast: '不止自己聊，还习惯在对话里一口气派出一排子代理分工干活。' },
+  deep_diver: { name: '深度对话派', tag: '单线程死磕', roast: '不爱动不动新开窗口，一个问题能拉着 AI 在同一线程死磕到底。' },
+  quick_draw: { name: '快闪问答派', tag: '快充即走流', roast: '把 AI 当超级快充工具，一两轮拿完答案就关窗，绝不多废话。' },
+};
 
 export const DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 

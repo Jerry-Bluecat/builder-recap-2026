@@ -86,7 +86,10 @@ export function Opening({ r, name }: { r: Report; name: string }) {
         <div className="auto-split rv" style={I(2)}>
           <div className="auto-split-head">
             <div>
-              <span className="tag">真人 vs 后台 / 无头自动化分账</span>
+              <span className="tag">
+                真人 vs 后台 / 无头自动化分账
+                {r.builder_persona.playstyle === 'auto_foreman' && <em className="ps-pill">赛博包工头</em>}
+              </span>
               <h3 className="serif">{autoHeadline}</h3>
             </div>
             <span className="mono auto-split-tok">后台占实测 Token <b>{pct(auto.token_share)}</b></span>

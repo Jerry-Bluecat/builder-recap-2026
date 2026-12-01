@@ -224,3 +224,34 @@ export function templateSignature(text) {
     .toLowerCase();
   return {normalized,chars:[...raw].length};
 }
+
+const stripProseNoise = [
+  /`[^`\n]+`/g,
+  /https?:\/\/\S+|www\.\S+/gi,
+  /[“「『"'][^”」』"'\n]{1,160}[”」』"']/g
+];
+function cleanProse(text) {
+  let clean = stripFence(stripFence(String(text ?? ''), '```'), '~~~');
+  for (const re of stripProseNoise) clean = clean.replace(re, ' ');
+  return clean;
+}
+
+const harshRoastRe = /胡说|瞎编|胡扯|废话|垃圾|根本没改|完全没改|白写了|答非所问|听不懂人话|别装死|搞什么鬼/u;
+const mildRoastRe = /重来|重写|重做|推倒|返工|还是不行|没生效|根本不对|全错了|改错了|这不是我要的|(?:^|[，,。\s])(?:不对|不行)(?:$|[，,。！!？?\s])|\b(?:redo|rewrite|wrong\s+again|still\s+broken)\b/iu;
+export function temperamentVote(text, swearHits, isPolite) {
+  const clean = cleanProse(text);
+  const r = (swearHits > 0 || harshRoastRe.test(clean)) ? 1 : mildRoastRe.test(clean) ? 0.5 : 0;
+  return { r, p: isPolite ? 1 : 0 };
+}
+
+const craftARe = /架构|重构|方案|计划|设计思路|思路|调研|竞品|拆解|测算|公式|对比|分析|策略|框架|评审|规划|建模|口径|\b(?:architect(?:ure)?|refactor|plan|design|research|benchmark|analy[sz]e|strategy|spec|proposal)\b/i;
+const craftFRe = /界面|按钮|留白|间距|配色|截图|上线|发布|发版|部署|文案|脚本|海报|排版|分镜|生图|导出|长图|页面|样式|组件|原型|落盘|生成|\b(?:ui|ux|layout|css|ship|deploy|release|screenshot|copywriting|poster|export|landing|prototype)\b/i;
+const craftXRe = /报错|修复|崩了|排错|复现|排查|定位|异常|卡住|失败|测试|回归|跑一遍|重来|重写|重做|返工|验证|验收|审计|\b(?:bug|debug|fix|error|crash|repro(?:duce)?|tests?|regression|redo|verify|audit)\b/i;
+export function craftVote(text) {
+  const clean = cleanProse(text);
+  const a = craftARe.test(clean) ? 1 : 0;
+  const f = craftFRe.test(clean) ? 1 : 0;
+  const x = craftXRe.test(clean) ? 1 : 0;
+  const sum = a + f + x;
+  return sum ? [a / sum, f / sum, x / sum] : [0, 0, 0];
+}

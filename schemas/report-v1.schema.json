@@ -139,6 +139,7 @@
       "properties": {
         "message_count": { "type": "integer", "minimum": 0 },
         "avg_chars": { "type": "integer", "minimum": 0 },
+        "median_chars": { "type": "integer", "minimum": 0 },
         "short_share": { "type": "number", "minimum": 0, "maximum": 1 },
         "question_share": { "type": "number", "minimum": 0, "maximum": 1 },
         "english_share": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -240,6 +241,15 @@
           "type": "array",
           "maxItems": 10,
           "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "playstyle": {
+          "type": ["string", "null"],
+          "enum": ["auto_foreman", "gate_warden", "context_feeder", "swarm_conductor", "deep_diver", "quick_draw", null]
+        },
+        "weak_axes": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "enum": ["clock", "prompting", "temperament", "craft"] }
         }
       }
     },
