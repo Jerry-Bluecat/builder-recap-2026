@@ -471,6 +471,9 @@
 .se-k.red { color: var(--red); }
 .desk-side { position: sticky; top: 86px; display: grid; gap: 22px; }
 .exporter { display: grid; gap: 14px; padding: 20px; border-radius: 22px; background: var(--ink2); border: 1px solid var(--line); }
+.exp-star { margin: -2px 0 0; text-align: center; font-size: 12.5px; color: var(--mute); }
+.exp-star a { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); text-decoration: none; font-weight: 600; transition: color .2s; }
+.exp-star a:hover { color: var(--lime); }
 .exp-head { display: flex; justify-content: space-between; align-items: baseline; }
 .exp-head b { font-size: 20px; }
 .exp-head span { font-size: 12px; }
@@ -494,6 +497,24 @@
 .report-foot { max-width: 1320px; margin: 0 auto; padding: 50px var(--pad) 80px; border-top: 1px solid var(--line); font-size: 12px; display: grid; gap: 6px; }
 .report-foot p { margin: 0; }
 .foot-warn { color: var(--amber); font-size: 13px; }
+.repo-foot {
+  margin-top: 14px; padding-top: 16px; border-top: 1px dashed var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
+}
+.repo-foot-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.repo-foot-label { font-size: 12px; color: var(--mute); }
+.repo-foot-url {
+  display: inline-flex; align-items: center; gap: 6px; color: var(--paper); text-decoration: none;
+  border-bottom: 1px dashed var(--line2); overflow-wrap: anywhere; transition: color .2s, border-color .2s;
+}
+.repo-foot-url:hover { color: var(--lime); border-color: var(--lime); }
+.repo-foot-tip { color: var(--paper2); font-size: 13px; }
+.repo-inline-star {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; margin-left: 4px; border-radius: 999px;
+  border: 1px solid rgba(255, 182, 39, .45); background: rgba(255, 182, 39, .08); color: var(--amber);
+  text-decoration: none; font-weight: 700; font-size: 12px; transition: border-color .2s, background .2s, color .2s;
+}
+.repo-inline-star:hover { border-color: var(--lime); background: rgba(212, 255, 63, .12); color: var(--lime); }
 .empty, .loading { min-height: 100svh; display: grid; place-content: center; justify-items: center; text-align: center; padding: 40px var(--pad); gap: 14px; }
 .empty h1 { font-size: clamp(34px, 5vw, 60px); margin: 10px 0 0; }
 .empty p { max-width: 520px; margin: 0; }
@@ -510,6 +531,7 @@
   .topbar { gap: 10px; padding: 10px 16px; }
   .topbar-banner { justify-content: flex-start; }
   .topbar-act .btn { padding: 0 12px; }
+  .topbar-act .repo-pill-star-label { display: none; }
   .logo-t, .hide-m, .pl-long { display: none; }
   .pl-short { display: inline; }
   .local-pill { font-size: 12px; }

@@ -11,6 +11,7 @@ import { agentName } from '../lib/labels';
 import { navigate, withBase } from '../lib/router';
 import type { Draft, PersonaDetail, Report } from '../lib/types';
 import { ACTS, pad2 } from './Act';
+import { RepoFootNote, RepoStarButton } from './Repo';
 import { Emblem } from './Svg';
 
 export function Story({ draft, detail, banner, act8, actions }: {
@@ -46,6 +47,7 @@ function TopBar({ banner, actions }: { banner: ReactNode; actions?: ReactNode })
       <div className="topbar-banner">{banner}</div>
       <div className="topbar-act">
         {actions}
+        <RepoStarButton compact />
         <a className="btn sm lime" href="#act-8">打码 / 导出<span className="hide-m"> ↓</span></a>
       </div>
     </header>
@@ -104,6 +106,7 @@ function CoverageFoot({ r }: { r: Report }) {
         数据来源：{ok.map(a => agentName(a.agent)).join(' · ') || '无'} · 采集器 v{r.collector_version} · 统计截至 {r.coverage_end} · {r.timezone}
       </p>
       <p className="mute">以上症状由本机采集器按公开规则照真实日志算出，图一乐别走心。Token 估价按公开 API 牌价折算，不是真扣款账单。</p>
+      <RepoFootNote />
     </footer>
   );
 }

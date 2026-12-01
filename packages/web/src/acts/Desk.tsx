@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Act, I } from '../components/Act';
+import { REPO_URL, StarIcon } from '../components/Repo';
 import { Modal, useToast } from '../components/ui';
 import { deleteReport, patchReport, tokens } from '../lib/api';
 import { validateReport } from '../lib/data';
@@ -187,12 +188,23 @@ function Exporter({ draft, detail, ok }: { draft: Draft; detail: PersonaDetail; 
         {!ok && <div className="poster-block">先把左边标红的地方改好</div>}
       </div>
       <button className="btn lime" disabled={!ok || busy} onClick={save}>{busy ? '正在出图…' : '导出病历长图 PNG（零上传）'}</button>
+      <p className="exp-star">
+        觉得好玩？欢迎去{' '}
+        <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
+          <StarIcon size={12} /> GitHub 原仓库点颗星
+        </a>
+      </p>
       {full && (
         <Modal onClose={() => { URL.revokeObjectURL(full); setFull(null); }}>
           <h3 className="serif">长图好了</h3>
           <p>电脑上已经自动下载；手机上长按图片保存到相册。</p>
           <img className="full-img" src={full} alt="导出的病历长图" />
-          <div className="row"><button className="btn" onClick={() => { URL.revokeObjectURL(full); setFull(null); }}>好的</button></div>
+          <div className="row">
+            <a className="btn ghost" href={REPO_URL} target="_blank" rel="noopener noreferrer">
+              <StarIcon size={14} /> 去 GitHub 点颗星
+            </a>
+            <button className="btn" onClick={() => { URL.revokeObjectURL(full); setFull(null); }}>好的</button>
+          </div>
         </Modal>
       )}
     </div>

@@ -6,6 +6,7 @@ import { agentName } from '../lib/labels';
 import { navigate, siteBase, withBase } from '../lib/router';
 import { heatColor } from '../lib/heat';
 import { Emblem } from './Svg';
+import { GitHubIcon, REPO_URL, RepoStarButton, RepoStarCard, StarIcon } from './Repo';
 import { useToast } from './ui';
 
 const CLIENTS = ['claude-code', 'codex', 'gemini-cli', 'antigravity', 'kimi', 'opencode', 'qoder', 'codebuddy', 'workbuddy', 'goose', 'pi', 'dsh'];
@@ -33,7 +34,10 @@ export function Home() {
         <a className="logo" href={withBase('/')} onClick={e => { e.preventDefault(); navigate('/'); }}>
           <span className="logo-seal serif">鉴</span><span className="mono">BUILDER RECAP · 2026</span>
         </a>
-        <button className="btn ghost sm" onClick={openSample}>看示例报告</button>
+        <div className="home-top-act">
+          <RepoStarButton />
+          <button className="btn ghost sm" onClick={openSample}>看示例报告</button>
+        </div>
       </header>
 
       <section className="hero">
@@ -57,6 +61,14 @@ export function Home() {
             </button>
             {showPrompt && <pre className="mono">{prompt}</pre>}
           </div>
+          <p className="hero-repo">
+            <GitHubIcon size={15} />
+            <span className="hero-repo-k">原仓库</span>
+            <a className="mono hero-repo-url" href={REPO_URL} target="_blank" rel="noopener noreferrer">{REPO_URL}</a>
+            <a className="hero-repo-star" href={REPO_URL} target="_blank" rel="noopener noreferrer">
+              <StarIcon size={12} /> 觉得好玩欢迎点颗星
+            </a>
+          </p>
         </div>
         <PersonaSlot />
       </section>
@@ -67,6 +79,7 @@ export function Home() {
       <DropZone />
       <Promise />
       <PersonaWall />
+      <RepoStarCard />
 
       <footer className="home-foot">
         <p className="tag">支持本机 12 款 Agent</p>
