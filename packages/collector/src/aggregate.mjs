@@ -1,6 +1,6 @@
 import { heatmap, histogram, clockScore, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
 import { toolBucket, fingerprint, humanProse, templateSignature, isAskBackTool, hasGuardRule, temperamentVote, craftVote } from './clean.mjs';
-import { modelInfo, modelName } from './pricing.mjs';
+import { modelInfo, modelName, modelCamp } from './pricing.mjs';
 import { persona } from './persona.mjs';
 import { validateReport } from './validate.mjs';
 import { agents } from './adapters/index.mjs';
@@ -161,7 +161,11 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const users = [], autoUsers = [], days = new Set(), humanDays = new Set(), sessions = new Set(), before = new Set();
   const rootActivity = new Map(), autoThreads = new Set();
   const asiaHours = Array(24).fill(0);
-  const byAgent = new Map(), byModel = new Map(), projects = new Map(), claudeDays = new Map();
+  const byAgent = new Map(), byModel = new Map(), byCamp = new Map(), projects = new Map(), claudeDays = new Map();
+  const campEntry = camp => {
+    if (!byCamp.has(camp)) byCamp.set(camp,{tokens:0,autoTokens:0,sessions:new Set(),humanMessages:0,craft:[0,0,0],swears:0,polites:0});
+    return byCamp.get(camp);
+  };
   const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map(), waterReasons = new Map(), askIds = new Set();
   const buckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
   const humanBuckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
@@ -169,9 +173,23 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const craftIntent = [0,0,0];
   let assistant_chars=0,user_chars=0,swear_count=0,polite_count=0,short=0,questions=0,english=0,night=0;
   let hits=0, cost=0, flagship=0, latest=null, latestScore=-1;
-  let unpriced=0, autoTokens=0, humanLate=0, autoLate=0, repeatedFiltered=0, childHistoryFiltered=0;
+  let unpriced=0, autoTokens=0, humanLate=0, autoLate=0;
   let operateFalseSwears=0, politeWaterCount=0, guardRules=0, abortedRuns=0;
-  let sumR=0, sumP=0, longInputsOver800=0;
+  let sumR=0, sumP=0, longInputsOver800=0, repeatedFiltered=0, childHistoryFiltered=0;
+  // Attribute prompts to the next reply's model within the same turn when the client omits the model on input.
+  const nextModel = new Map();
+  for (let i=events.length-1;i>=0;i--) {
+    const e=events[i], k=key(e.agent,e.session);
+    if (e.kind==='reply' || e.kind==='usage') {
+      const m = modelName(e.model);
+      if (m) nextModel.set(k,m);
+    } else if (e.kind==='abort') {
+      nextModel.delete(k);
+    } else if (e.kind==='user') {
+      if (!e.model && nextModel.has(k)) events[i]={...e,model:nextModel.get(k)};
+      nextModel.delete(k);
+    }
+  }
   function resolveAuto(physical, isChild) {
     const own = autoPhysical.get(physical);
     if (own && (own.automated || own.confidence > 0)) return own.automated;
@@ -223,6 +241,8 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     if (isAuto) { rootActivity.get(owner).hasAuto=true; autoThreads.add(physical); }
     else rootActivity.get(owner).hasHuman=true;
     const info = modelInfo(e.model);
+    const camp = e.model ? campEntry(modelCamp(e.model,info.family)) : null;
+    if (camp) camp.sessions.add(owner);
     const groups = [stats(byAgent,e.agent)];
     if (e.model) groups.push(stats(byModel,info.family));
     if (project) groups.push(stats(projects,project));
@@ -231,6 +251,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       const {total,output} = e.value;
       month.tokens += total;
       if (isAuto) autoTokens += total;
+      if (camp) { camp.tokens += total; if (isAuto) camp.autoTokens += total; }
       count(month.camps,e.agent==='claude-code' ? 'claude' : agentsSet.has(e.agent) ? e.agent : 'other',total);
       if (e.model) count(month.models,info.family,total);
       for (const g of groups) g.tokens+=total;
@@ -276,6 +297,12 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       sumR+=tv.r; sumP+=tv.p;
       const cv=craftVote(e.value);
       craftIntent[0]+=cv[0]; craftIntent[1]+=cv[1]; craftIntent[2]+=cv[2];
+      if (camp) {
+        camp.humanMessages++;
+        camp.craft[0]+=cv[0]; camp.craft[1]+=cv[1]; camp.craft[2]+=cv[2];
+        camp.swears+=swears.length;
+        if (isPolite) camp.polites++;
+      }
       for (const word of swears) count(swearWords,word.toLowerCase());
       if (swears.length && e.model) count(swearModels,info.family,swears.length);
       if (time.hour>=2 && time.hour*60+time.minute<330) night++;
@@ -343,6 +370,28 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     polite_water_top:ranked(waterReasons)[0]?.[0] ?? null,
     ask_back_count:askIds.size
   };
+  const allCamps=[...byCamp].map(([id,c])=>{
+    const cSum=c.craft[0]+c.craft[1]+c.craft[2];
+    const maxC=Math.max(...c.craft);
+    const winners=[0,1,2].filter(i=>c.craft[i]===maxC);
+    const topCraft=(c.humanMessages>=5 && cSum>=2 && winners.length===1) ? 'AFX'[winners[0]] : null;
+    return {camp:id,tokens:c.tokens,token_share:share(c.tokens,observed),auto_token_share:share(c.autoTokens,c.tokens),
+      sessions:c.sessions.size,human_messages:c.humanMessages,top_craft:topCraft,swear_count:c.swears,polite_count:c.polites};
+  }).sort((a,b)=>b.tokens-a.tokens || b.sessions-a.sessions || a.camp.localeCompare(b.camp,'en'));
+  const namedCamps=allCamps.filter(c=>c.camp!=='other' && c.tokens>0);
+  const campShare=id=>namedCamps.find(c=>c.camp===id)?.token_share ?? 0;
+  let stackPattern=null;
+  if (observed>0 && namedCamps.length>0) {
+    const usShare=campShare('claude')+campShare('codex')+campShare('gemini')+campShare('grok');
+    const cnShare=campShare('deepseek')+campShare('kimi')+campShare('qwen')+campShare('glm')+campShare('minimax');
+    if (Math.max(...namedCamps.map(c=>c.token_share))>=0.85) stackPattern='monogamist';
+    else if (campShare('claude')>=0.15 && campShare('codex')>=0.15 && campShare('claude')+campShare('codex')>=0.7) stackPattern='dual_review';
+    else if (campShare('claude')>=0.1 && campShare('codex')>=0.1 && campShare('gemini')>=0.1) stackPattern='triad_commander';
+    else if (usShare>=0.1 && cnShare>=0.1) stackPattern='value_mixer';
+    else if (cnShare>=0.5) stackPattern='domestic_power';
+    else if (namedCamps.filter(c=>c.token_share>=0.08).length>=3) stackPattern='all_rounder';
+  }
+  const model_insights={stack_pattern:stackPattern,camps:allCamps.slice(0,4)};
   const report={schema_version:1,collector_version:'1.1.0',year,generated_at:now.toISOString(),timezone,
     coverage_end:[year+'-12-31',local(now).date].sort()[0],coverage,
     agents:order(byAgent).map(([agent,s])=>({agent,sessions:s.sessions.size,observed_tokens:s.tokens})),
@@ -358,7 +407,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     top_project_name:project ? projLabel(project):null,
     top_project_share:share(projectStats?.tokens ?? 0,observed),top_project_sessions:projectStats?.sessions.size ?? 0,
     ...(topProjects.length ? {top_projects:topProjects} : {}),latest_build:latest,
-    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,vibe_notes,
+    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,vibe_notes,model_insights,
     months:months.map(m=>({month:m.month,tokens:m.tokens,sessions:m.sessions.size,top_camp:ranked(m.camps)[0]?.[0] ?? 'other',top_model:ranked(m.models)[0]?.[0] ?? null}))};
   const humanTurns = [...humanTurnsByRoot.values()];
   const personaSignals = {

@@ -419,6 +419,7 @@ test('纯自动化不回退冒充真人；夜间自动化翻转作息触发替�
 test('唯一 call_id 敲门计数、门禁规则与实际中断拆清、我操作平反与礼貌脱水',async t=>{
   const box=sandbox(t);
   const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  // Codex 交互会话：1 次提问工具 + 1 条带同 call_id 回复壳子 + 1 条无 call_id 回复壳子 -> 仅计 1 次，且剥离回复壳子
   box.jsonl('.codex/sessions/rollout-ask.jsonl',[
     row('session_meta',{id:'ask-1',cwd:'/tmp/p',thread_source:'user'}),
     row('response_item',{type:'message',role:'user',content:'我操作了一下接口请求，这样改太麻烦了'}),
@@ -427,12 +428,14 @@ test('唯一 call_id 敲门计数、门禁规则与实际中断拆清、我操�
     row('response_item',{type:'message',role:'user',content:'<send_user_message_question_reply>无ID回复不应盲加一</send_user_message_question_reply>'}),
     row('response_item',{type:'message',role:'user',content:'请帮我保留接口不要改'})
   ]);
+  // Codex 自动化会话：2 轮任务（1 条含门禁规则、1 条普通巡检）+ 1 次实际 <turn_aborted>
   box.jsonl('.codex/sessions/rollout-guard.jsonl',[
     row('session_meta',{id:'guard-1',cwd:'/tmp/p',thread_source:'automation'}),
     row('response_item',{type:'message',role:'user',content:'定时巡检，严禁自动发送，需人工确认'}),
     row('response_item',{type:'message',role:'user',content:'<turn_aborted>stopped</turn_aborted>'}),
     row('response_item',{type:'message',role:'user',content:'刷新每日汇总'})
   ]);
+  // Claude / Antigravity / Kimi 各自 1 次提问工具
   box.jsonl('.claude/projects/p/a.jsonl',[
     user('cl-ask','u1','帮我整理'),
     {type:'assistant',sessionId:'cl-ask',timestamp:stamp,uuid:'r1',message:{id:'m1',role:'assistant',model:'claude-opus',content:[{type:'tool_use',id:'ask-cl',name:'AskUserQuestion'}]}}
@@ -450,18 +453,19 @@ test('唯一 call_id 敲门计数、门禁规则与实际中断拆清、我操�
   const {report:r}=await box.report('UTC');
   assert.equal(r.swear_count,0);
   assert.equal(r.vibe_notes.operate_false_swears,1);
-  assert.equal(r.polite_count,1);
-  assert.equal(r.vibe_notes.polite_water_count,1);
+  assert.equal(r.polite_count,1); // 仅「请不要改接口」
+  assert.equal(r.vibe_notes.polite_water_count,1); // 「接口请求 / 太麻烦了」
   assert.equal(r.vibe_notes.polite_water_top,'请求/申请/邀请');
-  assert.equal(r.vibe_notes.ask_back_count,4);
+  assert.equal(r.vibe_notes.ask_back_count,4); // Codex q1(去重) + Claude + AGY + Kimi
   assert.equal(r.automation.guard_rules,1);
   assert.equal(r.automation.aborted_runs,1);
-  assert.equal(r.chat_style.message_count,5);
+  assert.equal(r.chat_style.message_count,5); // 两段 <send_user_message_question_reply> 壳子均被剥离
 });
 
 test('多级孙线程继承中间祖先自动化、混合会话切回真人重置、以及无 ID 提问/正文标签不误加',async t=>{
   const box=sandbox(t);
   const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  // 1. 多级孙线程：真人根 -> 显式后台子线程(10) -> 无来源孙线程(20)
   box.jsonl('.codex/sessions/rollout-grand-root.jsonl',[
     row('session_meta',{id:'g-root',cwd:'/tmp/g',thread_source:'user'}),
     row('response_item',{type:'message',role:'user',content:'派后台去查'}),
@@ -475,6 +479,7 @@ test('多级孙线程继承中间祖先自动化、混合会话切回真人重�
     row('session_meta',{id:'g-sub',source:{subagent:{thread_spawn:{parent_thread_id:'g-child'}}}}),
     row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:20}}})
   ]);
+  // 2. DSH 混合会话：cron -> 无 source.kind 真人消息 -> assistant usage 不沿用 cron
   const frame=o=>zstdCompressSync(Buffer.from(box.lines([o])));
   box.write('.dsh/sessions/m/s1/session.v4.jsonl.zstd',Buffer.concat([
     frame({type:'session',id:'dsh-m',cwd:'/tmp/g'}),
@@ -483,12 +488,14 @@ test('多级孙线程继承中间祖先自动化、混合会话切回真人重�
     frame({type:'user/message',seq:3,time:stamp,data:{content:[{type:'text',text:'我现在亲自接手'}]}}),
     frame({type:'assistant/message',seq:4,time:stamp,data:{usage:{inputTokens:7,outputTokens:3},message:{content:[{type:'text',text:'收到'}]}}})
   ]));
+  // 3. Antigravity 混合会话：CRON -> 无 <USER_REQUEST> 的 USER_EXPLICIT -> PLANNER_RESPONSE 不沿用 CRON
   box.jsonl('.gemini/antigravity/brain/agy-reset/.system_generated/logs/transcript.jsonl',[
     {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'CRON',content:'<USER_REQUEST>夜班任务</USER_REQUEST>'}},
     {timestamp:stamp,step_index:2,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'夜班完毕',input_tokens:10,output_tokens:2}},
     {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'纯交互无标签'}},
     {timestamp:stamp,step_index:4,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'好',input_tokens:6,output_tokens:2}}
   ]);
+  // 4. 缺 call_id 提问 + 正文提及 <send_user_message_question_reply question_id=demo> + 后台正文提及 <turn_aborted> -> 全记 0
   box.jsonl('.codex/sessions/rollout-noise.jsonl',[
     row('session_meta',{id:'noise-1',cwd:'/tmp/g',thread_source:'automation'}),
     row('response_item',{type:'message',role:'user',content:'解释文档里的 <turn_aborted> 标记和 <send_user_message_question_reply question_id=demo> 示例'}),
@@ -496,11 +503,11 @@ test('多级孙线程继承中间祖先自动化、混合会话切回真人重�
   ]);
 
   const {report:r}=await box.report('UTC');
-  assert.equal(r.automation.tokens,10+20+15+12);
-  assert.equal(r.automation.threads,5);
-  assert.equal(r.automation.mixed_sessions,3);
-  assert.equal(r.automation.auto_only_sessions,1);
-  assert.equal(r.assistant_chars,3);
+  assert.equal(r.automation.tokens,10+20+15+12); // g-child(10)+g-sub(20)+dsh cron(15)+agy cron(12)，不含 g-root(5)/dsh human(10)/agy human(8)
+  assert.equal(r.automation.threads,5); // g-child, g-sub, dsh-m, agy-reset, noise-1
+  assert.equal(r.automation.mixed_sessions,3); // g-root, dsh-m, agy-reset
+  assert.equal(r.automation.auto_only_sessions,1); // noise-1
+  assert.equal(r.assistant_chars,3); // dsh human '收到'(2) + agy human '好'(1)
   assert.equal(r.vibe_notes.ask_back_count,0);
   assert.equal(r.automation.aborted_runs,0);
 });
@@ -539,6 +546,79 @@ test('DSH 旧格式与 chatLog 混合会话切回真人时重置轮次自动化�
   assert.equal(cr.observed_tokens,30);
   assert.equal(cr.automation.mixed_sessions,1);
   assert.equal(cr.assistant_chars,2);
+});
+
+test('同会话切模首条用户消息归下一回复模型、回填停在用户与中断边界，顶层控制外壳一次扫描精确识别中断与回复示例',async t=>{
+  const box=sandbox(t);
+  const t0='2026-06-12T10:00:00Z', t1='2026-06-12T10:01:00Z', t2='2026-06-12T10:02:00Z', t3='2026-06-12T10:03:00Z', t4='2026-06-12T10:04:00Z';
+  // 1. 切模 + 未回复早轮 + 尾部无回复：仅紧邻 GPT 回复的 u2 归 GPT，早先未回复 u1 与尾部无回复 u3 不跨轮回填
+  box.jsonl('.claude/projects/p/switch.jsonl',[
+    {type:'assistant',sessionId:'sw',timestamp:t0,uuid:'a0',message:{id:'m0',role:'assistant',model:'claude-opus-5-5',content:'第一轮完成',usage:{input_tokens:50,output_tokens:10}}},
+    user('sw','u1','还是报错请排查',t1),
+    user('sw','u2','顺便跑下回归测试',t2),
+    {type:'assistant',sessionId:'sw',timestamp:t3,uuid:'a1',message:{id:'m1',role:'assistant',model:'gpt-6.2-astra',content:'已修复',usage:{input_tokens:40,output_tokens:10}}},
+    user('sw','u3','最后一句没回复',t4)
+  ]);
+  // 2. 控制外壳边界：嵌套在 <skill> 内的 <turn_aborted/> 不计；相邻 <skill>x</skill><turn_aborted/> 计 1；正文另起一行带 call_id 的示例不计
+  const row=(type,payload,timestamp=t0)=>({type,payload,timestamp});
+  box.jsonl('.codex/sessions/rollout-shell.jsonl',[
+    row('session_meta',{id:'sh1',cwd:'/tmp/s',thread_source:'automation'}),
+    row('response_item',{type:'message',role:'user',content:'<skill>\n<turn_aborted/>\n</skill>'},t0),
+    row('response_item',{type:'message',role:'user',content:'<skill>说明</skill><turn_aborted/>'},t1),
+    row('response_item',{type:'message',role:'user',content:'正文说明如下\n<send_user_message_question_reply call_id="fake99">示例</send_user_message_question_reply>'},t2)
+  ]);
+  const {report:r}=await box.report('UTC');
+  const claude=r.model_insights.camps.find(c=>c.camp==='claude');
+  const codex=r.model_insights.camps.find(c=>c.camp==='codex');
+  assert.equal(claude.human_messages,0);
+  assert.equal(codex.human_messages,1); // 仅紧邻 a1 回复的 u2 归 gpt-6.2-astra，未回复 u1 / u3 不跨轮误归
+  assert.equal(r.automation.aborted_runs,1); // 仅相邻顶层 <skill>说明</skill><turn_aborted/>
+  assert.equal(r.vibe_notes.ask_back_count,0); // 正文后的示例不计
+  // 3. Codex 中断后重开：第一轮未标模型 + <turn_aborted/> -> 第二轮显式 gpt-5 + 回复，仅第二轮计入 GPT 阵营
+  const abortBox=sandbox(t);
+  abortBox.jsonl('.codex/sessions/rollout-abort-restart.jsonl',[
+    row('session_meta',{id:'ar1',cwd:'/tmp/s',thread_source:'user'},t0),
+    row('response_item',{type:'message',role:'user',content:'第一轮未标模型'},t0),
+    row('response_item',{type:'message',role:'user',content:'<turn_aborted/>'},t1),
+    row('turn_context',{turn_id:'t2',model:'gpt-5'},t2),
+    row('response_item',{type:'message',role:'user',content:'第二轮用 gpt-5 重跑'},t2),
+    row('response_item',{type:'message',role:'assistant',content:'已完成'},t3),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:100}}},t3)
+  ]);
+  // 3b. Codex 首轮显式 Claude 后中断，新 turn_id 无模型时不沿用上一轮 turnModel
+  abortBox.jsonl('.codex/sessions/rollout-abort-clear.jsonl',[
+    row('session_meta',{id:'ar2',cwd:'/tmp/s',thread_source:'user'},t0),
+    row('turn_context',{turn_id:'c1',model:'claude-opus-5-5'},t0),
+    row('response_item',{type:'message',role:'user',content:'先用 Claude 看看'},t0),
+    row('response_item',{type:'message',role:'user',content:'<turn_aborted/>'},t1),
+    row('turn_context',{turn_id:'c2'},t2),
+    row('response_item',{type:'message',role:'user',content:'无模型新轮次未回复'},t2)
+  ]);
+  const {report:ar}=await abortBox.report('UTC');
+  assert.equal(ar.chat_style.message_count,4);
+  assert.equal(ar.model_insights.camps.find(c=>c.camp==='codex').human_messages,1);
+  assert.equal(ar.model_insights.camps.find(c=>c.camp==='claude').human_messages,1);
+  // 4. DSH 同会话无新请求头切模：第二条用户消息归下一回复 GPT，不粘回 Claude
+  const dshBox=sandbox(t), frame=o=>zstdCompressSync(Buffer.from(dshBox.lines([o])));
+  dshBox.write('.dsh/sessions/sw/s1/session.v4.jsonl.zstd',Buffer.concat([
+    frame({type:'session',id:'dsw',cwd:'/tmp/d'}),
+    frame({type:'request/header',seq:1,time:t0,data:{header:{config:{model:'claude-opus-5-5'}}}}),
+    frame({type:'user/message',seq:2,time:t0,data:{content:[{type:'text',text:'第一句给Claude'}],source:{kind:'user'}}}),
+    frame({type:'assistant/message',seq:3,time:t1,data:{usage:{inputTokens:10,outputTokens:5},message:{source:{model:'claude-opus-5-5'},content:[{type:'text',text:'好'}]}}}),
+    frame({type:'user/message',seq:4,time:t2,data:{content:[{type:'text',text:'第二句切给GPT'}],source:{kind:'user'}}}),
+    frame({type:'assistant/message',seq:5,time:t3,data:{usage:{inputTokens:10,outputTokens:5},message:{source:{model:'gpt-6.2-astra'},content:[{type:'text',text:'行'}]}}})
+  ]));
+  dshBox.write('.dsh/sessions/sw/s2/session.v4.jsonl.zstd',Buffer.concat([
+    frame({type:'session',id:'dsw2',cwd:'/tmp/d'}),
+    frame({type:'request/header',seq:1,time:t0,data:{header:{config:{model:'claude-opus-5-5'}}}}),
+    frame({type:'user/message',seq:2,time:t0,data:{content:[{type:'text',text:'通用格式第一句给Claude'}],source:{kind:'user'}}}),
+    frame({type:'message',seq:3,time:t1,data:{role:'assistant',model:'claude-opus-5-5',usage:{inputTokens:10,outputTokens:5},content:[{type:'text',text:'好'}]}}),
+    frame({type:'user/message',seq:4,time:t2,data:{content:[{type:'text',text:'通用格式第二句切给GPT'}],source:{kind:'user'}}}),
+    frame({type:'message',seq:5,time:t3,data:{role:'assistant',model:'gpt-6.2-astra',usage:{inputTokens:10,outputTokens:5},content:[{type:'text',text:'行'}]}}),
+  ]));
+  const {report:dr}=await dshBox.report('UTC');
+  assert.equal(dr.model_insights.camps.find(c=>c.camp==='claude').human_messages,2);
+  assert.equal(dr.model_insights.camps.find(c=>c.camp==='codex').human_messages,2);
 });
 
 test('自动化任务、子代理与 A2A 对话不计入用户发言与礼貌词，但保留算力账目',async t=>{

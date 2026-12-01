@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { heatmap, histogram, timezoneEasterEgg } from '../src/heatmap.mjs';
-import { modelInfo } from '../src/pricing.mjs';
+import { modelInfo, modelCamp } from '../src/pricing.mjs';
 import { persona } from '../src/persona.mjs';
 import { safeSamples, toolBucket, temperamentVote, craftVote } from '../src/clean.mjs';
 import { aggregate, matchSwears, matchOperateFalseSwears, matchPolite } from '../src/aggregate.mjs';
@@ -120,10 +120,33 @@ test('严格 Schema（嵌套类型、未知键、日历时间、Unicode 长度�
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5,guard_rules:3};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:r.active_days+1,human_longest_streak_days:5};},
     r=>{r.builder_persona.playstyle='unknown_style';},
-    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:1,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};}
+    r=>{r.model_insights={stack_pattern:'dual_review',camps:[{camp:'claude',tokens:r.observed_tokens+1,token_share:1,auto_token_share:0,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0}]};},
+    r=>{r.model_insights={stack_pattern:'dual_review',camps:[
+      {camp:'claude',tokens:10,token_share:0.5,auto_token_share:0,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0},
+      {camp:'claude',tokens:10,token_share:0.5,auto_token_share:0,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0}
+    ]};},
+    r=>{r.model_insights={stack_pattern:null,camps:[{camp:'claude',tokens:0,token_share:1,auto_token_share:0,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:1}]};},
+    r=>{r.model_insights={stack_pattern:null,camps:[
+      {camp:'claude',tokens:0,token_share:0,auto_token_share:0,sessions:1,human_messages:r.chat_style.message_count,top_craft:null,swear_count:0,polite_count:0},
+      {camp:'codex',tokens:0,token_share:0,auto_token_share:0,sessions:1,human_messages:1,top_craft:null,swear_count:0,polite_count:0}
+    ]};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:1,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};
+      r.model_insights={stack_pattern:null,camps:[{camp:'claude',tokens:100,token_share:+(100/r.observed_tokens).toFixed(6),auto_token_share:1,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0}]};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:50,session_share:0,token_share:+(50/r.observed_tokens).toFixed(6),night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};
+      r.model_insights={stack_pattern:null,camps:[
+        {camp:'claude',tokens:100,token_share:+(100/r.observed_tokens).toFixed(6),auto_token_share:0.5,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0},
+        {camp:'codex',tokens:100,token_share:+(100/r.observed_tokens).toFixed(6),auto_token_share:0.5,sessions:1,human_messages:0,top_craft:null,swear_count:0,polite_count:0}
+      ]};}
   ];
   for (const mutate of invalid) {const r=structuredClone(sample);mutate(r);assert.throws(()=>validateReport(r),undefined,String(mutate));}
   const r=structuredClone(sample);r.top_project_name='🟡'.repeat(40);validateReport(r);
+  // 六位小数舍入不误拒合法大额自动化报告（10,000,000 中 1,000,006 后台 -> 0.100001）
+  const roundOk=aggregate({events:[
+    {kind:'usage',id:'u1',at:Date.UTC(2026,5,1,12),value:{total:8_999_994,output:100},session:'sh',agent:'codex',model:'gpt-6.2-astra',sourceConfidence:3},
+    {kind:'usage',id:'u2',at:Date.UTC(2026,5,1,13),value:{total:1_000_006,output:100},session:'sa',agent:'codex',model:'gpt-6.2-astra',automated:true,sourceConfidence:3}
+  ],cache:[],adapters:[]},{year:2026,timezone:'UTC'}).report;
+  validateReport(roundOk);
 });
 test('北美时区老中彩蛋：命中倒挂热力图与时区覆盖，排除真北美作息与纯英文用户',()=>{
   const cnInLa=histogram();
@@ -375,4 +398,52 @@ test('6 种正交实操流派优先级、门禁不看追问、深度与快闪互
   // 7. 真人样本不足时一律返回 null
   const rLow=structuredClone(r1); rLow.chat_style.message_count=14; rLow.chat_style.sample_sufficient=false;
   assert.equal(persona(rLow,new Map(),{humanTools:{...noTools,subagent:100}}).playstyle,null);
+});
+
+test('模型阵营归类、Token 分配 × 文本日志分工与 stack_pattern 判定',()=>{
+  assert.deepEqual(['claude-opus-5-5','claude-fable-5-2','claude-mythos-5-1','gpt-6.2-astra','gemini-4-neon','gemini-4-argon','deepseek-v4','kimi-k3.1-pro','qwen3.8-27b','glm-5.4','minimax-m3.1-flash','grok-4.7','mystery-x'].map(m=>modelCamp(m)),
+    ['claude','claude','claude','codex','gemini','gemini','deepseek','kimi','qwen','glm','minimax','grok','other']);
+  assert.equal(modelInfo('claude-fable-5-2').family,'Claude Fable 5.2');
+  assert.equal(modelInfo('gemini-4-argon').family,'Gemini 4 Argon');
+  assert.equal(modelInfo('xai/grok-4.7').family,'Grok 4.7');
+  assert.equal(modelInfo('ngrok-agent').family,'其他模型');
+  assert.equal(modelCamp('ngrok-agent'),'other');
+  assert.equal(modelInfo('mythosaurus').family,'其他模型');
+  assert.equal(modelCamp('mythosaurus'),'other');
+  const t=Date.UTC(2026,5,10,4,0,0);
+  const events=[
+    // Claude：500 真人 Token，6 条画架构礼貌对话
+    ...Array.from({length:6},(_,i)=>({kind:'user',id:'cu'+i,at:t+i*2000,value:'谢谢，帮我拆解一下架构方案',session:'s-c',agent:'claude-code',model:'claude-opus-5-5',sourceConfidence:3})),
+    {kind:'usage',id:'c-tok',at:t+20000,value:{total:500,output:100},session:'s-c',agent:'claude-code',model:'claude-opus-5-5',sourceConfidence:3},
+    // Codex：300 后台自动化 Token + 100 真人 Token，6 条排错对话（含 1 处真国粹）
+    ...Array.from({length:6},(_,i)=>({kind:'user',id:'gu'+i,at:t+i*2000,value:i===0?'卧槽又报错了，快排查':'先跑一遍回归测试修复报错',session:'s-g',agent:'codex',model:'gpt-6.2-astra',sourceConfidence:3})),
+    {kind:'usage',id:'g-h-tok',at:t+20000,value:{total:100,output:20},session:'s-g',agent:'codex',model:'gpt-6.2-astra',sourceConfidence:3},
+    {kind:'usage',id:'g-a-tok',at:t+30000,value:{total:300,output:50},session:'s-ga',agent:'codex',model:'gpt-6.2-astra',automated:true,sourceConfidence:3},
+    // DeepSeek：100 真人 Token（1 条对话，不强推 top_craft）
+    {kind:'user',id:'du0',at:t,value:'写个脚本',session:'s-d',agent:'dsh',sourceConfidence:3},
+    {kind:'usage',id:'d-tok',at:t+1000,value:{total:100,output:20},session:'s-d',agent:'dsh',model:'deepseek-v4',sourceConfidence:3}
+  ];
+  const r=aggregate({events,cache:[],adapters:[]},{year:2026,timezone:'Asia/Shanghai'}).report;
+  assert.equal(r.model_insights.stack_pattern,'dual_review');
+  const [cClaude,cCodex,cDs]=r.model_insights.camps;
+  assert.equal(cClaude.camp,'claude');
+  assert.equal(cClaude.token_share,0.5);
+  assert.equal(cClaude.auto_token_share,0);
+  assert.equal(cClaude.top_craft,'A');
+  assert.equal(cClaude.polite_count,6);
+  assert.equal(cCodex.camp,'codex');
+  assert.equal(cCodex.token_share,0.4);
+  assert.equal(cCodex.auto_token_share,0.75);
+  assert.equal(cCodex.top_craft,'X');
+  assert.equal(cCodex.swear_count,1);
+  assert.equal(cDs.camp,'deepseek');
+  assert.equal(cDs.top_craft,null);
+  // top_craft 并列时返回 null，不硬取数组第一项
+  const tieEvents=[
+    ...Array.from({length:3},(_,i)=>({kind:'user',id:'ta'+i,at:t+i*1000,value:'帮我拆解方案',session:'tie',agent:'claude-code',model:'claude-opus-5-5',sourceConfidence:3})),
+    ...Array.from({length:3},(_,i)=>({kind:'user',id:'tx'+i,at:t+10000+i*1000,value:'修复这个报错',session:'tie',agent:'claude-code',model:'claude-opus-5-5',sourceConfidence:3})),
+    {kind:'usage',id:'tu',at:t+20000,value:{total:100,output:10},session:'tie',agent:'claude-code',model:'claude-opus-5-5',sourceConfidence:3}
+  ];
+  const tieRep=aggregate({events:tieEvents,cache:[],adapters:[]},{year:2026,timezone:'Asia/Shanghai'}).report;
+  assert.equal(tieRep.model_insights.camps[0].top_craft,null);
 });

@@ -358,6 +358,37 @@
         "ask_back_count": { "type": "integer", "minimum": 0 }
       }
     },
+    "model_insights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stack_pattern", "camps"],
+      "properties": {
+        "stack_pattern": {
+          "type": ["string", "null"],
+          "enum": ["monogamist", "dual_review", "triad_commander", "value_mixer", "domestic_power", "all_rounder", null]
+        },
+        "camps": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["camp", "tokens", "token_share", "auto_token_share", "sessions", "human_messages", "top_craft", "swear_count", "polite_count"],
+            "properties": {
+              "camp": { "enum": ["claude", "codex", "gemini", "deepseek", "kimi", "qwen", "glm", "minimax", "grok", "other"] },
+              "tokens": { "type": "integer", "minimum": 0 },
+              "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+              "auto_token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+              "sessions": { "type": "integer", "minimum": 0 },
+              "human_messages": { "type": "integer", "minimum": 0 },
+              "top_craft": { "type": ["string", "null"], "enum": ["A", "F", "X", null] },
+              "swear_count": { "type": "integer", "minimum": 0 },
+              "polite_count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
     "months": {
       "type": "array",
       "minItems": 12,

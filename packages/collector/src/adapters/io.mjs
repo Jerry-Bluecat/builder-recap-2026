@@ -132,7 +132,7 @@ export function event(ctx, kind, id, time, value, extra = {}) {
   const automated = extra.automated !== undefined ? Boolean(extra.automated) : (turnAuto !== undefined ? turnAuto : st.automated);
   const { cleaned: _cleaned, cleanReason: _cleanReason, ...restExtra } = extra;
   const entry = { kind, id: id ?? fingerprint([at,kind,value]), at, value, session: targetSession,
-    owner: ctx.owner, model: ctx.model, project: ctx.project,
+    owner: ctx.owner, model: kind === 'user' ? ctx.turnModel : ctx.model, project: ctx.project,
     ...(ctx.child ? { child: true } : {}),
     ...(st.confidence ? { sourceConfidence: st.confidence } : {}),
     ...(automated ? { automated: true } : {}),

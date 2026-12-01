@@ -4,6 +4,18 @@ export type Visibility = 'unlisted' | 'public' | 'private';
 export type Camp = 'claude' | 'codex' | 'antigravity' | 'gemini-cli' | 'dsh' | 'pi' | 'kimi' | 'opencode' | 'goose' | 'codebuddy' | 'workbuddy' | 'qoder' | 'other';
 export type PlaystyleId = 'auto_foreman' | 'gate_warden' | 'context_feeder' | 'swarm_conductor' | 'deep_diver' | 'quick_draw';
 export type AxisName = 'clock' | 'prompting' | 'temperament' | 'craft';
+export type ModelCampId = 'claude' | 'codex' | 'gemini' | 'deepseek' | 'kimi' | 'qwen' | 'glm' | 'minimax' | 'grok' | 'other';
+export type StackPattern = 'monogamist' | 'dual_review' | 'triad_commander' | 'value_mixer' | 'domestic_power' | 'all_rounder';
+
+export interface ModelCampInsight {
+  camp: ModelCampId; tokens: number; token_share: number; auto_token_share: number;
+  sessions: number; human_messages: number; top_craft: 'A' | 'F' | 'X' | null;
+  swear_count: number; polite_count: number;
+}
+export interface ModelInsights {
+  stack_pattern: StackPattern | null;
+  camps: ModelCampInsight[];
+}
 
 export interface HeatmapStory {
   slot_type: SlotType; day: number; hour: number; count: number;
@@ -57,6 +69,7 @@ export interface Report {
   night_owl_share: number; rate_limit_hits: number | null;
   automation?: AutomationStats;
   vibe_notes?: VibeNotes;
+  model_insights?: ModelInsights;
   months: { month: number; tokens: number; sessions: number; top_camp: Camp; top_model?: string | null }[];
 }
 

@@ -140,6 +140,7 @@ export async function codex(file,ctx) {
       const parsed = parseShells(text,'codex',{ automated: sessionState(ctx).automated });
       if (!parsed.text && parsed.topControls.length) {
         if (parsed.topControls.some(c=>c.tag === 'turn_aborted')) {
+          ctx.turnModel = undefined;
           const at = instant(time);
           event(ctx,'abort','abort:'+(turnId ?? (at !== null ? Math.floor(at/5000) : id)),time,1);
         }
@@ -178,8 +179,11 @@ export async function codex(file,ctx) {
         markSessionSource(ctx, { automated: false, confidence: 3, source: 'user' });
       }
     } else if (row.type === 'turn_context') {
-      turn = p.turn_id;
-      ctx.model = modelName(p.model,ctx.model);
+      const nextTurn = p.turn_id;
+      const explicit = modelName(p.model);
+      ctx.model = explicit ?? ctx.model;
+      ctx.turnModel = explicit ?? (nextTurn !== undefined && nextTurn !== turn ? undefined : ctx.turnModel);
+      turn = nextTurn;
       ctx.project = p.cwd ?? ctx.project;
     } else if (row.type === 'event_msg') {
       if (p.type === 'token_count' && p.info) {
@@ -243,7 +247,8 @@ export async function antigravity(file,ctx) {
       const content = step.content ?? input ?? step.text;
       const value = plainText(content?.items ?? content?.content ?? content);
       const match = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(value);
-      if (match) event(ctx,'user',id,time,match[1],{ turnAutomated: false });
+      const explicitModel = stepModel(input) ?? stepModel(step);
+      if (match) event(ctx,'user',id,time,match[1],{ turnAutomated: false, ...(explicitModel ? { model: explicitModel } : {}) });
     } else if (type === 'USER_INPUT' && typeof source === 'string' && /cron|auto|sched/i.test(source)) {
       markSessionSource(ctx, { automated: true, confidence: 3, source });
       sessionState(ctx).lastTurnAuto = true;
@@ -322,15 +327,21 @@ export async function dsh(file,ctx) {
       else if (row.automated || autoOrigin.test(origin)) markSessionSource(ctx, { automated: true, confidence: 3, source: origin || 'automated' });
     } else if (row.type === 'request/header') {
       ctx.model = modelName(d.header?.config?.model,ctx.model);
+      ctx.turnModel = modelName(d.header?.config?.model) ?? ctx.turnModel;
     } else if (row.type === 'user/message') {
       dshUser(id,time,msg.content,msg.source?.kind);
     } else if (row.type === 'assistant/message') {
       ctx.model = modelName(msg.source?.model,msg.model,ctx.model);
+      ctx.turnModel = undefined;
       message(ctx,{...msg,role:'assistant',usage:d.usage ?? msg.usage},id,time);
     } else if (row.type === 'llm/retry' && limitError(d.failure)) event(ctx,'limit',d.retryId ?? id,time,1);
     else if (row.type === 'message' && msg.role) {
-      if (msg.role === 'user') dshUser(id,time,msg.content ?? msg.text ?? msg.parts,msg.source?.kind);
-      else message(ctx,msg,id,time);
+      if (msg.role === 'assistant') {
+        ctx.turnModel = undefined;
+        message(ctx,msg,id,time);
+      } else if (msg.role === 'user') {
+        dshUser(id,time,msg.content ?? msg.text ?? msg.parts,msg.source?.kind);
+      } else message(ctx,msg,id,time);
     }
   }
 }

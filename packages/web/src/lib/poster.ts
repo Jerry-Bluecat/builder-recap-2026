@@ -3,6 +3,7 @@ import { catalog, isLowSample, personaOf } from './data';
 import { certNo, cnText, int, pct, usd } from './format';
 import { detectNaEasterEgg, heatColor } from './heat';
 import { DAYS, hh, INTENT, modelDisplayName, PLAYSTYLE, slotLabel } from './labels';
+import { selectMemeAlerts } from './memes';
 import type { Draft, PersonaDetail } from './types';
 
 const C = {
@@ -277,11 +278,13 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
   const r = d.report, p = detail.primary;
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const playstyle = r.builder_persona.playstyle ? PLAYSTYLE[r.builder_persona.playstyle] : null;
+  const topMeme = selectMemeAlerts(r)[0] ?? null;
   await ensureFonts([
     p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title, playstyle?.name ?? '',
+    topMeme?.title ?? '', topMeme?.posterLine ?? '',
     ...(r.chat_style.bubbles ?? []), ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
     r.top_project_name ?? '', r.swear_top_word ?? '', d.display_name, ...detail.badges.map(b => b.name),
-    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处',
+    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报',
   ]);
 
   const paint = async (ctx: Ctx) => {
@@ -379,7 +382,17 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       text(ctx, modelDisplayName(r.top_model), W - PAD - 28, y + 82, f(700, 28, SANS), C.lime, 'right');
     }
     if (hasCold) text(ctx, `冷宫 ${modelDisplayName(r.min_model!)}（仅 ${int(r.min_model_sessions)} 场）`, W - PAD - 28, y + 114, f(500, 16, SANS), '#8fd3ff', 'right');
-    y += projH + 34;
+    y += projH + (topMeme ? 14 : 34);
+    if (topMeme) {
+      const accent = topMeme.tone === 'red' ? C.red : topMeme.tone === 'lime' ? C.lime : topMeme.tone === 'blue' ? '#8fd3ff' : C.amber;
+      rr(ctx, PAD, y, INNER, 58, 12);
+      ctx.fillStyle = C.ink2; ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 1.6; ctx.stroke();
+      text(ctx, '名场面警报', PAD + 20, y + 36, f(800, 17, SANS), accent);
+      const lineFont = f(700, 20, SERIF);
+      text(ctx, fitText(ctx, topMeme.posterLine, INNER - 148, lineFont), PAD + 126, y + 37, lineFont, C.paper);
+      y += 58 + 34;
+    }
 
     // 7. Compact multi-row badges grid (supports 1..10 unlocked badges)
     if (detail.badges.length) {
