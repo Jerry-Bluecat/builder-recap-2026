@@ -1,0 +1,629 @@
+{
+  "schema_version": 1,
+  "collector_version": "1.0.0",
+  "year": 2026,
+  "generated_at": "2026-12-31T15:55:00.000Z",
+  "timezone": "Asia/Shanghai",
+  "coverage_end": "2026-12-31",
+  "coverage": {
+    "adapters": [
+      {
+        "agent": "claude-code",
+        "status": "ok",
+        "files_discovered": 212,
+        "files_parsed": 212,
+        "files_failed": 0
+      },
+      {
+        "agent": "codex",
+        "status": "ok",
+        "files_discovered": 108,
+        "files_parsed": 108,
+        "files_failed": 0
+      },
+      {
+        "agent": "antigravity",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "gemini-cli",
+        "status": "ok",
+        "files_discovered": 39,
+        "files_parsed": 39,
+        "files_failed": 0
+      },
+      {
+        "agent": "dsh",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "pi",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "kimi",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "opencode",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "goose",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "codebuddy",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "workbuddy",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      },
+      {
+        "agent": "qoder",
+        "status": "not_found",
+        "files_discovered": 0,
+        "files_parsed": 0,
+        "files_failed": 0
+      }
+    ],
+    "rate_limit_supported": true,
+    "tool_usage_supported": true
+  },
+  "agents": [
+    {
+      "agent": "claude-code",
+      "sessions": 212,
+      "observed_tokens": 29958381
+    },
+    {
+      "agent": "codex",
+      "sessions": 108,
+      "observed_tokens": 16249362
+    },
+    {
+      "agent": "gemini-cli",
+      "sessions": 39,
+      "observed_tokens": 6433133
+    }
+  ],
+  "first_session_date": "2026-01-01",
+  "active_days": 253,
+  "longest_streak_days": 10,
+  "streak_peak_month": 11,
+  "total_sessions": 359,
+  "observed_tokens": 52640876,
+  "recovered_tokens": 53801,
+  "total_tokens": 52694677,
+  "estimated_usd": 385.1195,
+  "pricing_version": "indicative-v1",
+  "flagship_token_share": 0.571874,
+  "user_chars": 23928,
+  "assistant_chars": 1001132,
+  "swear_count": 0,
+  "swear_top_word": null,
+  "swear_top_model": null,
+  "polite_count": 404,
+  "top_phrases": [
+    {
+      "id": "ui",
+      "count": 581
+    },
+    {
+      "id": "test",
+      "count": 414
+    },
+    {
+      "id": "ship",
+      "count": 368
+    },
+    {
+      "id": "why",
+      "count": 232
+    },
+    {
+      "id": "shot",
+      "count": 204
+    }
+  ],
+  "chat_style": {
+    "message_count": 2262,
+    "avg_chars": 11,
+    "short_share": 0.955349,
+    "question_share": 0.102564,
+    "english_share": 0.044651,
+    "polite_share": 0.178603,
+    "bubbles": [
+      "按钮别跳，差一点就丝滑了",
+      "就改个按钮，饭还在锅里",
+      "先别庆祝，回归还没跑完",
+      "发版以后再聊圆角好吗"
+    ],
+    "summary": "你最爱说「就改个按钮」，我现在听见这句就先把锅里的火调小。白天你拿截图抠留白，夜里盯着回归不撒手，真到周五又比谁都舍得按发布。"
+  },
+  "tool_usage": {
+    "supported": true,
+    "total_calls": 4254,
+    "buckets": {
+      "read_explore": 1235,
+      "edit_write": 1210,
+      "bash_exec": 613,
+      "web_search": 596,
+      "subagent": 600,
+      "other": 0
+    }
+  },
+  "heatmap_7x24": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      20,
+      25,
+      15,
+      17,
+      0,
+      20,
+      49,
+      27,
+      33,
+      32,
+      25,
+      21,
+      3,
+      12,
+      19
+    ],
+    [
+      0,
+      0,
+      0,
+      212,
+      0,
+      0,
+      0,
+      0,
+      0,
+      8,
+      10,
+      7,
+      0,
+      16,
+      3,
+      11,
+      3,
+      6,
+      0,
+      6,
+      0,
+      0,
+      5,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      15,
+      0,
+      3,
+      9,
+      10,
+      3,
+      5,
+      0,
+      18,
+      4,
+      14,
+      0,
+      570,
+      0,
+      21
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      22,
+      22,
+      25,
+      13,
+      42,
+      41,
+      20,
+      60,
+      22,
+      48,
+      14,
+      4,
+      21,
+      16,
+      5
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4,
+      13,
+      0,
+      15,
+      0,
+      0,
+      0,
+      10,
+      7,
+      222,
+      0,
+      10,
+      6,
+      6,
+      4
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4,
+      0,
+      107,
+      0,
+      11,
+      8,
+      0,
+      0,
+      4,
+      7,
+      0,
+      8,
+      7,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      30,
+      6,
+      0,
+      12,
+      8,
+      21,
+      7,
+      9,
+      0,
+      6,
+      4,
+      13,
+      14,
+      12,
+      15
+    ]
+  ],
+  "heatmap_cell_intents": {
+    "0-9": "test",
+    "0-10": "test",
+    "0-11": "test",
+    "0-12": "test",
+    "0-14": "test",
+    "0-15": "test",
+    "0-16": "test",
+    "0-17": "test",
+    "0-18": "test",
+    "0-19": "test",
+    "0-20": "test",
+    "0-21": "go",
+    "0-22": "test",
+    "0-23": "test",
+    "1-3": "test",
+    "1-9": "bug",
+    "1-10": "test",
+    "1-11": "test",
+    "1-13": "bug",
+    "1-14": "bug",
+    "1-15": "bug",
+    "1-16": "bug",
+    "1-17": "bug",
+    "1-19": "bug",
+    "1-22": "bug",
+    "2-9": "ui",
+    "2-11": "ui",
+    "2-12": "ui",
+    "2-13": "ui",
+    "2-14": "ui",
+    "2-15": "ui",
+    "2-17": "ui",
+    "2-18": "ui",
+    "2-19": "ui",
+    "2-21": "ui",
+    "2-23": "ui",
+    "3-9": "test",
+    "3-10": "test",
+    "3-11": "test",
+    "3-12": "test",
+    "3-13": "test",
+    "3-14": "test",
+    "3-15": "test",
+    "3-16": "test",
+    "3-17": "test",
+    "3-18": "test",
+    "3-19": "test",
+    "3-20": "go",
+    "3-21": "test",
+    "3-22": "test",
+    "3-23": "test",
+    "4-9": "ship",
+    "4-10": "ship",
+    "4-12": "ship",
+    "4-16": "ship",
+    "4-17": "ship",
+    "4-18": "ship",
+    "4-20": "ship",
+    "4-21": "ship",
+    "4-22": "ship",
+    "4-23": "ship",
+    "5-9": "ui",
+    "5-11": "ui",
+    "5-13": "ui",
+    "5-14": "ui",
+    "5-17": "ui",
+    "5-18": "ui",
+    "5-20": "ui",
+    "5-21": "ui",
+    "6-9": "test",
+    "6-10": "test",
+    "6-12": "test",
+    "6-13": "test",
+    "6-14": "test",
+    "6-15": "test",
+    "6-16": "test",
+    "6-18": "go",
+    "6-19": "go",
+    "6-20": "test",
+    "6-21": "test",
+    "6-22": "test",
+    "6-23": "test"
+  },
+  "heatmap_stories": [
+    {
+      "slot_type": "peak",
+      "day": 2,
+      "hour": 21,
+      "count": 570,
+      "top_intent": "ui",
+      "caption": "你和那个抖了一格的按钮，今晚只能睡一个",
+      "quote": "按钮别跳，差一点就丝滑了"
+    },
+    {
+      "slot_type": "deep_night",
+      "day": 1,
+      "hour": 3,
+      "count": 212,
+      "top_intent": "test",
+      "caption": "楼下早餐铺还没开，你的回归已经跑了三轮",
+      "quote": "先别庆祝，回归还没跑完"
+    },
+    {
+      "slot_type": "weekend_burst",
+      "day": 5,
+      "hour": 11,
+      "count": 107,
+      "top_intent": "ui",
+      "caption": "锅盖都响了，你还想看看按钮按下去的手感",
+      "quote": "就改个按钮，饭还在锅里"
+    },
+    {
+      "slot_type": "workday_sprint",
+      "day": 4,
+      "hour": 18,
+      "count": 222,
+      "top_intent": "ship",
+      "caption": "晚饭和发版抢同一个钟点，这回晚饭险胜",
+      "quote": "先发一版，晚饭不能再等了"
+    }
+  ],
+  "top_model": "GPT-5",
+  "top_model_short": "GPT-5",
+  "top_model_share": 0.308683,
+  "top_model_sessions": 108,
+  "top_model_days": 98,
+  "min_model": "GPT Mini",
+  "min_model_sessions": 39,
+  "active_model_count": 4,
+  "models": [
+    {
+      "family": "GPT-5",
+      "sessions": 108,
+      "tokens": 16249362,
+      "share": 0.308683,
+      "days": 98
+    },
+    {
+      "family": "Claude Sonnet",
+      "sessions": 120,
+      "tokens": 16126826,
+      "share": 0.306356,
+      "days": 106
+    },
+    {
+      "family": "Claude Opus",
+      "sessions": 92,
+      "tokens": 13831555,
+      "share": 0.262753,
+      "days": 85
+    },
+    {
+      "family": "GPT Mini",
+      "sessions": 39,
+      "tokens": 6433133,
+      "share": 0.122208,
+      "days": 36
+    }
+  ],
+  "total_projects": 5,
+  "first_seen_projects": 5,
+  "top_project_name": "纸飞机放映室",
+  "top_project_share": 0.689786,
+  "top_project_sessions": 254,
+  "latest_build": {
+    "date": "2026-12-22",
+    "time": "03:21",
+    "model": "Claude Opus"
+  },
+  "night_owl_share": 0.093722,
+  "rate_limit_hits": 9,
+  "months": [
+    {
+      "month": 1,
+      "tokens": 5681901,
+      "sessions": 36,
+      "top_camp": "claude"
+    },
+    {
+      "month": 2,
+      "tokens": 4685081,
+      "sessions": 33,
+      "top_camp": "claude"
+    },
+    {
+      "month": 3,
+      "tokens": 2825314,
+      "sessions": 20,
+      "top_camp": "codex"
+    },
+    {
+      "month": 4,
+      "tokens": 4488658,
+      "sessions": 28,
+      "top_camp": "claude"
+    },
+    {
+      "month": 5,
+      "tokens": 4402537,
+      "sessions": 32,
+      "top_camp": "claude"
+    },
+    {
+      "month": 6,
+      "tokens": 3738231,
+      "sessions": 27,
+      "top_camp": "claude"
+    },
+    {
+      "month": 7,
+      "tokens": 4247610,
+      "sessions": 27,
+      "top_camp": "claude"
+    },
+    {
+      "month": 8,
+      "tokens": 4381488,
+      "sessions": 30,
+      "top_camp": "claude"
+    },
+    {
+      "month": 9,
+      "tokens": 4064393,
+      "sessions": 28,
+      "top_camp": "claude"
+    },
+    {
+      "month": 10,
+      "tokens": 4772596,
+      "sessions": 34,
+      "top_camp": "claude"
+    },
+    {
+      "month": 11,
+      "tokens": 4557231,
+      "sessions": 31,
+      "top_camp": "claude"
+    },
+    {
+      "month": 12,
+      "tokens": 4795836,
+      "sessions": 33,
+      "top_camp": "claude"
+    }
+  ],
+  "builder_persona": {
+    "primary_code": "DBPF",
+    "secondary_code": "DBPX",
+    "confidence": 0.9368,
+    "axis_scores": {
+      "clock_night": 0.385912,
+      "prompting_verbose": 0.01786,
+      "temperament_roast": 0.137356,
+      "craft_a": 0.232707,
+      "craft_f": 0.530933,
+      "craft_x": 0.23636
+    },
+    "badges": [
+      "multi_agent_juggler",
+      "monolith_devotee",
+      "cyber_saint"
+    ]
+  }
+}

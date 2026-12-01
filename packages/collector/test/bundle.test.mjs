@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+test('独立构建 SHA-256，复制单文件后 preview / validate / 已确认的本地 save',t=>{
+  const root=fs.realpathSync(new URL('../../../',import.meta.url));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'recap-bundle-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const home=path.join(dir,'home'),out=path.join(dir,'out');
+  const logs=path.join(home,'.claude','projects','test');
+  fs.mkdirSync(logs,{recursive:true});
+  fs.writeFileSync(path.join(logs,'s.jsonl'),JSON.stringify({type:'user',uuid:'a',sessionId:'b',timestamp:'2026-04-03T12:05:00Z',message:{role:'user',content:'再跑一遍测试'}}));
+  const run=args=>spawnSync(process.execPath,args,{cwd:dir,env:{...process.env,TZ:'America/Los_Angeles',HOME:home,CODEX_HOME:path.join(dir,'outside')},encoding:'utf8'});
+  let p=run([path.join(root,'scripts/build-collector.mjs'),path.join(dir,'build')]);assert.equal(p.status,0,p.stderr);
+  const artifact=path.join(dir,'standalone.mjs');
+  fs.copyFileSync(path.join(dir,'build/builder-recap-2026.mjs'),artifact);
+  const manifest=JSON.parse(fs.readFileSync(path.join(dir,'build/manifest.json')));
+  assert.equal(createHash('sha256').update(fs.readFileSync(artifact)).digest('hex'),manifest.sha256);
+  assert.equal(manifest.minNodeVersion,'22.15.0');fs.rmSync(path.join(dir,'build'),{recursive:true});
+  p=run([artifact,'preview','--home',home,'--year','2026','--timezone','Asia/Shanghai','--out-dir',out,'--site','https://example.test']);
+  assert.equal(p.status,0,p.stderr);assert.equal(JSON.parse(p.stdout).会话,1);
+  const egg='你这家伙，是假装到北美的老中对吧';
+  assert.equal(JSON.parse(p.stdout).彩蛋,egg);
+  const diagnostics=()=>JSON.parse(fs.readFileSync(path.join(out,'diagnostics.json')));
+  assert.equal(diagnostics().easter_eggs[0].kind,'tz_override');
+  const report=JSON.parse(fs.readFileSync(path.join(out,'report.json')));
+  assert.equal(report.chat_style.message_count,1);assert.equal(report.heatmap_7x24[4][20],1);
+  assert.equal(report.coverage.adapters.length,12);
+  for(const name of ['report','diagnostics','style-sample']) assert.equal(fs.statSync(path.join(out,name+'.json')).mode&0o777,0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out,'style-sample.json'))).slot_samples.peak,['再跑一遍测试']);
+  assert.equal(run([artifact,'validate',path.join(out,'report.json')]).status,0);
+  assert.equal(run([artifact,'validate',path.join(root,'fixtures/sample-report.json')]).status,0);
+  assert.equal(run([artifact,'save','https://example.test','--dir',out,'--no-open']).status,1);
+  assert.equal(run([artifact,'save','javascript:alert(1)','--dir',out,'--no-open','--confirmed']).status,1);
+  assert.equal(run([artifact,'save','https://example.test/bad.html','--dir',out,'--no-open','--confirmed']).status,1);
+  assert.ok(!fs.existsSync(path.join(out,'open-report.html')));
+  p=run([artifact,'save','https://example.test/builder-recap-2026/','--dir',out,'--no-open','--confirmed']);assert.equal(p.status,0,p.stderr);
+  assert.match(fs.readFileSync(path.join(out,'open-report.html'),'utf8'),/location\.replace\("https:\/\/example\.test\/builder-recap-2026\/2026\?import=1#/);
+  p=run([artifact,'save','https://example.test','--dir',out,'--no-open','--confirmed']);assert.equal(p.status,0,p.stderr);
+  const html=fs.readFileSync(path.join(out,'open-report.html'),'utf8');
+  assert.match(html,/no-referrer/);assert.equal(fs.statSync(path.join(out,'open-report.html')).mode&0o777,0o600);
+  const fragment=html.match(/location\.replace\("https:\/\/example\.test\/2026\?import=1#([A-Za-z0-9_-]+)"\)/)[1];
+  assert.deepEqual(JSON.parse(Buffer.from(fragment,'base64url')),report);
+  // 05:05 PDT is 20:05 in Shanghai. A fixed January offset would say 21:05.
+  const local='怎么又卡这里了？';
+  fs.writeFileSync(path.join(logs,'s.jsonl'),Array.from({length:30},(_,i)=>JSON.stringify({
+    type:'user',uuid:String(i),sessionId:'b',timestamp:'2026-04-03T12:05:00Z',message:{role:'user',content:local}
+  })).join('\n'));
+  p=run([artifact,'preview','--home',home,'--out-dir',out]);
+  assert.equal(p.status,0,p.stderr);
+  assert.equal(JSON.parse(p.stdout).彩蛋,egg);
+  assert.equal(diagnostics().easter_eggs[0].kind,'inverted_clock');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out,'style-sample.json'))).recurring,[local]);
+  const summer=fs.readFileSync(path.join(out,'report.json'),'utf8');
+  assert.ok(!summer.includes(local) && !summer.includes('easter_eggs'));
+  assert.equal(run([artifact,'validate',path.join(out,'report.json')]).status,0);
+  p=run([artifact,'preview','--home',home,'--timezone','UTC','--out-dir',out]);
+  assert.equal(p.status,0,p.stderr);
+  assert.ok(!('彩蛋' in JSON.parse(p.stdout)) && !('easter_eggs' in diagnostics()));
+  fs.writeFileSync(path.join(out,'report.json'),'{}');
+  assert.equal(run([artifact,'validate',path.join(out,'report.json')]).status,1);
+  assert.equal(run([artifact,'save','https://example.test','--dir',out,'--no-open','--confirmed']).status,1);
+});

@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Reproducible build outputs
+dist/
+packages/web/dist/
+
+# Local runtime databases & state
+data/*.db
+data/*.db-wal
+data/*.db-shm
+*.sqlite
+*.sqlite3
+
+# Logs, env & OS clutter
+*.log
+.env
+.env.*
+.DS_Store
