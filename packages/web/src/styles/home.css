@@ -42,9 +42,9 @@
 .hero-eyebrow { display: flex; align-items: center; gap: 10px; color: var(--paper2); }
 .hero-eyebrow .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px rgba(255, 75, 43, .2); animation: pulse 1.6s infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 9px rgba(255, 75, 43, 0); } }
-.hero-h1 { font-size: clamp(52px, 8.4vw, 132px); line-height: 1.02; margin: 18px 0 28px; }
+.hero-h1 { font-size: clamp(52px, 8.4vw, 132px); line-height: 1.02; margin: 18px 0 clamp(38px, 3.8vw, 56px); }
 .hero-q { color: var(--red); position: relative; }
-.hero-q::after { content: ""; position: absolute; left: 0; right: .4em; bottom: -.04em; height: .08em; background: var(--red); transform-origin: left; animation: draw 1s .6s var(--ease) both; }
+.hero-q::after { content: ""; position: absolute; left: 0; right: .4em; bottom: .04em; height: .08em; background: var(--red); transform-origin: left; animation: draw 1s .6s var(--ease) both; }
 @keyframes draw { from { transform: scaleX(0); } }
 .hero-sub { max-width: 600px; font-size: clamp(16px, 1.4vw, 19px); color: var(--paper2); margin: 0 0 36px; }
 .hero-sub b { color: var(--paper); }
@@ -57,13 +57,6 @@
 .tl i:nth-child(2) { background: var(--amber); }
 .tl i:nth-child(3) { background: var(--wx); }
 .prompt-card pre { margin: 0; padding: 4px 16px 18px; white-space: pre-wrap; font-size: 13px; line-height: 1.75; color: var(--lime); user-select: all; }
-.hero-repo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 16px 0 0; max-width: 640px; font-size: 13px; color: var(--mute); }
-.hero-repo > svg { color: var(--paper2); flex: none; }
-.hero-repo-k { color: var(--mute); }
-.hero-repo-url { color: var(--paper2); text-decoration: none; border-bottom: 1px dashed var(--line2); overflow-wrap: anywhere; transition: color .2s, border-color .2s; }
-.hero-repo-url:hover { color: var(--paper); border-color: var(--paper); }
-.hero-repo-star { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); text-decoration: none; font-weight: 600; transition: color .2s; }
-.hero-repo-star:hover { color: var(--lime); }
 
 .slot { position: relative; display: grid; justify-items: center; text-align: center; gap: 8px; }
 .slot-seal { animation: stickerPop .55s cubic-bezier(.22, 1.35, .36, 1); filter: drop-shadow(0 16px 32px rgba(0, 0, 0, .55)); }
