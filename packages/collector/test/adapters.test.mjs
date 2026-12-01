@@ -297,6 +297,199 @@ test('Claude cost-state 取文件末次快照，跨备份按会话和原始模�
   assert.equal(diagnostics.adapters[0].status,'ok');
 });
 
+test('自动化三层来源判定、跨会话隔离与子线程防向上污染',async t=>{
+  const box=sandbox(t);
+  const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  // 1. 显式真人 Codex 粘贴 "Automation:" 不应被弱文本改判为自动化
+  box.jsonl('.codex/sessions/rollout-human.jsonl',[
+    row('session_meta',{id:'h1',cwd:'/tmp/app',source:'vscode',thread_source:'user'}),
+    row('response_item',{type:'message',role:'user',content:'Automation: 这只是我贴的一段日志'}),
+    row('response_item',{type:'message',role:'assistant',content:'收到'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:100}}})
+  ]);
+  // 2. 真人父会话 + 2 个自动化子线程：子线程计入 threads=2、tokens=60，父会话不向上染成自动化，根会话判 mixed_sessions=1
+  box.jsonl('.codex/sessions/rollout-parent.jsonl',[
+    row('session_meta',{id:'mix-root',cwd:'/tmp/app',source:'vscode',thread_source:'user'}),
+    row('response_item',{type:'message',role:'user',content:'帮我派两路后台检查'}),
+    row('response_item',{type:'message',role:'assistant',content:'好的'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:50}}})
+  ]);
+  for (const cid of ['c1','c2']) {
+    box.jsonl(`.codex/sessions/rollout-${cid}.jsonl`,[
+      row('session_meta',{id:cid,parent_thread_id:'mix-root',thread_source:'agent_created_thread'}),
+      row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:30}}})
+    ]);
+  }
+  // 3. 纯后台自动化父会话 + subagent 子代理：子代理向下继承计入 automation.tokens
+  box.jsonl('.codex/sessions/rollout-auto.jsonl',[
+    row('session_meta',{id:'auto-root',cwd:'/tmp/app',source:'vscode',thread_source:'automation'}),
+    row('response_item',{type:'message',role:'user',content:'巡检任务'}),
+    row('response_item',{type:'message',role:'assistant',content:'已完成超长机器报告'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:200}}})
+  ]);
+  box.jsonl('.codex/sessions/rollout-auto-sub.jsonl',[
+    row('session_meta',{id:'auto-sub',source:{subagent:{thread_spawn:{parent_thread_id:'auto-root'}}}}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:40}}})
+  ]);
+  // 4. Claude entrypoint 先于控制行读取：sdk-cli 判自动化，history.jsonl 同 sessionId 继承且 A/B/A 交错不串线
+  box.jsonl('.claude/projects/p/sdk.jsonl',[
+    {type:'queue-operation',sessionId:'sdk-1',entrypoint:'sdk-cli',timestamp:stamp},
+    user('sdk-1','u1','批处理跑一次'),assistant('sdk-1')
+  ]);
+  box.jsonl('.claude/history.jsonl',[
+    {sessionId:'auto-h',timestamp:Date.parse(stamp),display:'Automation: 定时汇总'},
+    {sessionId:'human-h',timestamp:Date.parse(stamp)+1000,display:'这句是真人聊的'},
+    {sessionId:'auto-h',timestamp:Date.parse(stamp)+2000,display:'跟进上一轮'}
+  ]);
+  // 5. 单物理会话内人机混合轮次（Antigravity USER_EXPLICIT + CRON）
+  box.jsonl('.gemini/antigravity/brain/mix-agy/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>看看首页</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'好',input_tokens:10,output_tokens:5}},
+    {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'CRON',content:'<USER_REQUEST>定时巡检</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:4,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'完成',input_tokens:20,output_tokens:5}}
+  ]);
+  // 6. OpenCode SQLite A/B/A 交错读取：会话 A 自动化不染会话 B
+  const oc=box.write('.local/share/opencode/opencode.db',''), ms=Date.parse(stamp);
+  const db=new DatabaseSync(oc);
+  db.exec("CREATE TABLE session(id,directory);INSERT INTO session VALUES ('oc-a','/tmp/oc'),('oc-b','/tmp/oc');CREATE TABLE message(id,session_id,data);CREATE TABLE part(id,message_id,data)");
+  for (const [id,sid,text] of [['m1','oc-a','Automation: 定时拉数'],['m2','oc-b','真人修一下界面'],['m3','oc-a','继续执行定时任务']]) {
+    db.prepare('INSERT INTO message VALUES (?,?,?)').run(id,sid,JSON.stringify({role:'user',time:{created:ms}}));
+    db.prepare('INSERT INTO part VALUES (?,?,?)').run('p-'+id,id,JSON.stringify({type:'text',text}));
+  }
+  db.close();
+
+  const {report:r}=await box.report('UTC');
+  const a=r.automation;
+  assert.equal(r.total_sessions,9);
+  assert.equal(a.human_only_sessions+a.auto_only_sessions+a.mixed_sessions,r.total_sessions);
+  assert.equal(a.human_only_sessions,3); // h1, human-h, oc-b
+  assert.equal(a.auto_only_sessions,4); // auto-root, sdk-1, auto-h, oc-a
+  assert.equal(a.mixed_sessions,2); // mix-root, mix-agy
+  assert.equal(a.threads,8); // c1, c2, auto-root, auto-sub, sdk-1, auto-h, mix-agy, oc-a
+  assert.equal(r.chat_style.message_count,5); // h1, mix-root, human-h, mix-agy human turn, oc-b
+  assert.equal(r.chat_style.sample_sufficient,false);
+  assert.equal(a.messages,7); // auto-root, sdk-1, auto-h x2, mix-agy cron turn, oc-a x2
+  assert.equal(a.tokens,60+200+40+25+25); // c1+c2 + auto-root + auto-sub + sdk-1 + mix-agy cron
+  assert.equal(r.assistant_chars,5); // h1(2)+mix-root(2)+mix-agy human(1), excludes auto-root & sdk-1 & cron
+});
+
+test('纯自动化不回退冒充真人；夜间自动化翻转作息触发替身鉴定与双口径活跃天',async t=>{
+  // 1. 纯自动化机器：human message_count=0，sample_sufficient=false
+  const pure=sandbox(t);
+  pure.jsonl('.codex/sessions/rollout-exec.jsonl',[
+    {type:'session_meta',timestamp:stamp,payload:{id:'ex1',source:'exec',originator:'codex_exec'}},
+    {type:'response_item',timestamp:stamp,payload:{type:'message',role:'user',content:'跑夜班构建'}},
+    {type:'event_msg',timestamp:stamp,payload:{type:'token_count',info:{last_token_usage:{total_tokens:500}}}}
+  ]);
+  const {report:rPure}=await pure.report('Asia/Shanghai');
+  assert.equal(rPure.chat_style.message_count,0);
+  assert.equal(rPure.chat_style.sample_sufficient,false);
+  assert.equal(rPure.automation.auto_only_sessions,1);
+  assert.equal(rPure.automation.human_active_days,0);
+  assert.equal(rPure.active_days,1);
+
+  // 2. 白天真人（2 天，Asia/Shanghai 10:00）+ 凌晨自动化（连续 4 天，Asia/Shanghai 02:30）
+  const mix=sandbox(t);
+  const humanRows=[{type:'session_meta',timestamp:'2026-06-10T02:00:00Z',payload:{id:'day-h',thread_source:'user'}}];
+  for (let i=0;i<15;i++) {
+    const day=i<8 ? '10' : '11';
+    humanRows.push({type:'response_item',timestamp:`2026-06-${day}T02:${String(i).padStart(2,'0')}:00Z`,payload:{type:'message',role:'user',content:`白天正常干活 ${i}`}});
+  }
+  mix.jsonl('.codex/sessions/rollout-day.jsonl',humanRows);
+  const autoRows=[{type:'session_meta',timestamp:'2026-06-09T18:30:00Z',payload:{id:'night-a',thread_source:'automation'}}];
+  for (let d=9;d<=12;d++) {
+    // 18:30Z = 次日 02:30 Asia/Shanghai（跨午夜验证：6/10, 6/11, 6/12, 6/13 连续 4 天）
+    for (let k=0;k<5;k++) {
+      autoRows.push({type:'response_item',timestamp:`2026-06-${String(d).padStart(2,'0')}T18:${String(30+k).padStart(2,'0')}:00Z`,payload:{type:'message',role:'user',content:`凌晨自动巡检 ${d}-${k}`}});
+    }
+  }
+  mix.jsonl('.codex/sessions/rollout-night.jsonl',autoRows);
+  const {report:rMix}=await mix.report('Asia/Shanghai');
+  assert.equal(rMix.chat_style.sample_sufficient,true);
+  assert.equal(rMix.builder_persona.primary_code[0],'D');
+  assert.equal(rMix.automation.clock_flipped,true);
+  assert.equal(rMix.automation.night_messages,20);
+  assert.equal(rMix.automation.night_share,1);
+  assert.equal(rMix.automation.human_active_days,2);
+  assert.equal(rMix.automation.human_longest_streak_days,2);
+  assert.equal(rMix.active_days,4);
+  assert.equal(rMix.longest_streak_days,4);
+});
+
+test('多级孙线程继承中间祖先自动化、混合会话切回真人重置',async t=>{
+  const box=sandbox(t);
+  const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  box.jsonl('.codex/sessions/rollout-grand-root.jsonl',[
+    row('session_meta',{id:'g-root',cwd:'/tmp/g',thread_source:'user'}),
+    row('response_item',{type:'message',role:'user',content:'派后台去查'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:5}}})
+  ]);
+  box.jsonl('.codex/sessions/rollout-grand-child.jsonl',[
+    row('session_meta',{id:'g-child',parent_thread_id:'g-root',thread_source:'agent_created_thread'}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:10}}})
+  ]);
+  box.jsonl('.codex/sessions/rollout-grand-sub.jsonl',[
+    row('session_meta',{id:'g-sub',source:{subagent:{thread_spawn:{parent_thread_id:'g-child'}}}}),
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:20}}})
+  ]);
+  const frame=o=>zstdCompressSync(Buffer.from(box.lines([o])));
+  box.write('.dsh/sessions/m/s1/session.v4.jsonl.zstd',Buffer.concat([
+    frame({type:'session',id:'dsh-m',cwd:'/tmp/g'}),
+    frame({type:'user/message',seq:1,time:stamp,data:{content:[{type:'text',text:'后台巡检'}],source:{kind:'cron'}}}),
+    frame({type:'assistant/message',seq:2,time:stamp,data:{usage:{inputTokens:10,outputTokens:5},message:{content:[{type:'text',text:'自动完成'}]}}}),
+    frame({type:'user/message',seq:3,time:stamp,data:{content:[{type:'text',text:'我现在亲自接手'}]}}),
+    frame({type:'assistant/message',seq:4,time:stamp,data:{usage:{inputTokens:7,outputTokens:3},message:{content:[{type:'text',text:'收到'}]}}})
+  ]));
+  box.jsonl('.gemini/antigravity/brain/agy-reset/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'CRON',content:'<USER_REQUEST>夜班任务</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'夜班完毕',input_tokens:10,output_tokens:2}},
+    {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'纯交互无标签'}},
+    {timestamp:stamp,step_index:4,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'好',input_tokens:6,output_tokens:2}}
+  ]);
+
+  const {report:r}=await box.report('UTC');
+  assert.equal(r.automation.tokens,10+20+15+12);
+  assert.equal(r.automation.threads,4);
+  assert.equal(r.automation.mixed_sessions,3);
+  assert.equal(r.assistant_chars,3);
+});
+
+test('DSH 旧格式与 chatLog 混合会话切回真人时重置轮次自动化状态',async t=>{
+  // 1. DSH 旧格式 type:'message'：第一轮 cron（10 Token）-> 第二轮显式 source.kind:'user'（20 Token）
+  const dshBox=sandbox(t), frame=o=>zstdCompressSync(Buffer.from(dshBox.lines([o])));
+  dshBox.write('.dsh/sessions/legacy/s1/session.v4.jsonl.zstd',Buffer.concat([
+    frame({type:'session',id:'dsh-legacy-mix',cwd:'/tmp/d'}),
+    frame({type:'message',seq:1,time:stamp,data:{role:'user',source:{kind:'cron'},content:'后台巡检'}}),
+    frame({type:'message',seq:2,time:stamp,data:{role:'assistant',content:'自动完成',usage:{inputTokens:6,outputTokens:4}}}),
+    frame({type:'message',seq:3,time:stamp,data:{role:'user',source:{kind:'user'},content:'我来接手继续改'}}),
+    frame({type:'message',seq:4,time:stamp,data:{role:'assistant',content:'好的',usage:{inputTokens:12,outputTokens:8}}})
+  ]));
+  const {report:dr}=await dshBox.report('UTC');
+  assert.equal(dr.chat_style.message_count,1);
+  assert.equal(dr.automation.messages,1);
+  assert.equal(dr.automation.tokens,10);
+  assert.equal(dr.observed_tokens,30);
+  assert.equal(dr.automation.mixed_sessions,1);
+  assert.equal(dr.assistant_chars,2);
+
+  // 2. chatLog 混合会话：isAutomated 轮次（含 tool_result 空用户行不提前重置）-> 真人接手重置
+  const clBox=sandbox(t);
+  clBox.jsonl('.claude/projects/p/mix-row.jsonl',[
+    {type:'user',uuid:'a1',sessionId:'cl-mix',timestamp:stamp,isAutomated:true,message:{role:'user',content:'定时巡检任务'}},
+    {type:'user',uuid:'tr1',sessionId:'cl-mix',timestamp:stamp,message:{role:'user',content:[{type:'tool_result',tool_use_id:'t1',content:'ok'}]}},
+    {type:'assistant',uuid:'aa1',sessionId:'cl-mix',timestamp:stamp,message:{id:'am1',role:'assistant',model:'claude-opus',content:'巡检完成',usage:{input_tokens:8,output_tokens:2}}},
+    {type:'user',uuid:'h1',sessionId:'cl-mix',timestamp:stamp,message:{role:'user',content:'现在由我亲自处理'}},
+    {type:'assistant',uuid:'ha1',sessionId:'cl-mix',timestamp:stamp,message:{id:'hm1',role:'assistant',model:'claude-opus',content:'收到',usage:{input_tokens:15,output_tokens:5}}}
+  ]);
+  const {report:cr}=await clBox.report('UTC');
+  assert.equal(cr.chat_style.message_count,1);
+  assert.equal(cr.automation.messages,1);
+  assert.equal(cr.automation.tokens,10);
+  assert.equal(cr.observed_tokens,30);
+  assert.equal(cr.automation.mixed_sessions,1);
+  assert.equal(cr.assistant_chars,2);
+});
+
 test('自动化任务、子代理与 A2A 对话不计入用户发言与礼貌词，但保留算力账目',async t=>{
   const box=sandbox(t);
   const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
@@ -361,8 +554,11 @@ test('自动化任务、子代理与 A2A 对话不计入用户发言与礼貌词
   assert.equal(r.observed_tokens,100+80+20+25+50+25+15+45);
   assert.equal(d.polite_breakdown.qingbang,1);
   assert.deepEqual(d.swear_breakdown,{});
-  assert.ok(d.filtered_user_messages.child_session>=4);
+  assert.equal(d.filtered_user_messages.child_session,2);
   assert.equal(d.filtered_user_messages.shell_or_meta,5);
-  assert.equal(d.filtered_user_messages.a2a_or_automation,5);
+  assert.equal(d.filtered_user_messages.a2a_or_automation,7);
   assert.equal(d.filtered_user_messages.repeated_template,3);
+  assert.equal(r.automation.auto_only_sessions,2);
+  assert.equal(r.automation.messages,2);
+  assert.equal(r.automation.tokens,180);
 });

@@ -6,7 +6,7 @@ import { Story } from './components/Story';
 import { Emblem } from './components/Svg';
 import { ToastHost, useToast } from './components/ui';
 import { ApiError, getReport, tokens } from './lib/api';
-import { localPersonaDetail, sampleReport } from './lib/data';
+import { isLowSample, localPersonaDetail, sampleReport } from './lib/data';
 import { copyText, decodeHash, newDraft, session } from './lib/draft';
 import { navigate, usePath, withBase } from './lib/router';
 import type { Draft, Report, SharedView } from './lib/types';
@@ -97,7 +97,7 @@ function SharedReport({ id }: { id: string }) {
   return (
     <Story
       draft={draft} detail={view.persona_detail}
-      banner={<span className="local-pill online"><i />{name ? `${name} 的` : ''}{view.report.year} 病历确诊单 · 在线分享页{owner ? ' · 你是主人' : ''}</span>}
+      banner={<span className="local-pill online"><i />{name ? `${name} 的` : ''}{view.report.year} {isLowSample(view.report) ? '年度使用简报' : '病历确诊单'} · 在线分享页{owner ? ' · 你是主人' : ''}</span>}
       actions={owner && !editing ? <button className="btn ghost sm" onClick={() => { setEditing(true); setTimeout(() => location.hash = '#act-8', 30); }}>编辑脱敏信息</button> : null}
       act8={owner && editing ? (
         <Desk draft={draft} setDraft={setDraft} original={view.report} detail={view.persona_detail}
@@ -119,7 +119,8 @@ function ShareAct({ draft, view, owner, onEdit }: { draft: Draft; view: SharedVi
     try {
       const c = await renderLong(draft, view.persona_detail);
       const u = URL.createObjectURL(await toBlob(c));
-      Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${view.report.year}-${view.persona_detail.primary.code}.png` }).click();
+      const codeTag = isLowSample(view.report) ? 'summary' : view.persona_detail.primary.code;
+      Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${view.report.year}-${codeTag}.png` }).click();
       setTimeout(() => URL.revokeObjectURL(u), 4000);
     } catch { toast('导出失败', true); } finally { setBusy(false); }
   }

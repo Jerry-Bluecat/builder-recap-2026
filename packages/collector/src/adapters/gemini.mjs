@@ -1,11 +1,15 @@
 import fs from 'node:fs';
-import { records, message, event, limitError } from './io.mjs';
+import { records, message, event, limitError, markSessionSource } from './io.mjs';
 
 export async function gemini(file,ctx) {
   let messages = new Map();
   function metadata(meta) {
     ctx.session = meta.sessionId ?? ctx.session;
-    ctx.child = /^(?:subagent|automation|scheduled|cron|headless|exec)$/i.test(String(meta.kind ?? ''));
+    const kind = String(meta.kind ?? '');
+    ctx.child = /^subagent$/i.test(kind);
+    if (!ctx.child && /^(?:automation|scheduled|cron|headless|exec)$/i.test(kind)) {
+      markSessionSource(ctx, { automated: true, confidence: 3, source: kind });
+    }
     if (meta.messages) messages = new Map(meta.messages.map((m,i) => [m.id ?? i,m]));
   }
   if (file.endsWith('.json')) metadata(JSON.parse(fs.readFileSync(file,'utf8')));

@@ -7,6 +7,8 @@ import type { Badge, Persona, PersonaDetail, Report } from './types';
 export const catalog = catalogJson as unknown as { axes: any; badges: Badge[]; personas: Persona[] };
 export const sampleReport = sampleJson as unknown as Report;
 
+export const isLowSample = (r: Report) => !(r.chat_style.sample_sufficient ?? r.chat_style.message_count >= 15);
+
 export function sanitizeReportProjects(report: Report): Report {
   const next = structuredClone(report);
   if (typeof next.top_project_name === 'string' && !next.top_project_name.trim()) next.top_project_name = null;

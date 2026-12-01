@@ -74,32 +74,7 @@ export function safeSamples(text) {
 }
 
 const codexOnlyTags = new Set(['recommended_plugins','skill','permissions','collaboration_mode','turn_aborted']);
-const shellTags = /<(\/?)(recommended_plugins|skill|subagent_notification|subagent-notification|permissions|collaboration_mode|turn_aborted|environment_context|system-reminder|teammate-message|task-notification|command-message|command-name|command-args|local-command-stdout|local-command-stderr|local-command-caveat|automation-context|automation_context|scheduled-task|scheduled_task|agent-message|agent_message|swarm-message|swarm_message)(?=[\s/>])(?:\s+[^<>]*?)?\/?\s*>/gi;
-
-function stripShells(text,agent) {
-  let kept = '', cursor = 0;
-  const stack = [];
-  for (const match of text.matchAll(shellTags)) {
-    const tag = match[2].toLowerCase();
-    if (agent !== 'codex' && codexOnlyTags.has(tag)) continue;
-    const end = match.index + match[0].length;
-    if (match[1]) {
-      const open = stack.lastIndexOf(tag);
-      if (open < 0) continue;
-      stack.length = open;
-      if (!stack.length) cursor = end;
-    } else {
-      if (!stack.length) {
-        const before = text.slice(cursor,match.index);
-        if (tag !== 'system-reminder' && !/(?:^|\n)[ \t]*$/.test(before)) continue;
-        kept += before;
-      }
-      if (!match[0].endsWith('/>')) stack.push(tag);
-      else if (!stack.length) cursor = end;
-    }
-  }
-  return (kept + (stack.length ? '' : text.slice(cursor))).trim();
-}
+const shellTags = /<(\/?)(recommended_plugins|skill|subagent_notification|subagent-notification|permissions|collaboration_mode|turn_aborted|environment_context|in-app-browser-context|send_user_message_question_reply|system-reminder|teammate-message|task-notification|command-message|command-name|command-args|local-command-stdout|local-command-stderr|local-command-caveat|automation-context|automation_context|scheduled-task|scheduled_task|agent-message|agent_message|swarm-message|swarm_message)(?=[\s/>])(?:\s+([^<>]*?))?\/?\s*>/gi;
 
 const clientUiInjectedPatterns = [
   /^(?:PLEASE\s+IMPLEMENT\s+THIS\s+PLAN|Implement\s+the\s+following\s+plan)\s*:/i,
@@ -120,42 +95,110 @@ function isRecapSelfPrompt(text) {
   return /collector\/start\.md/i.test(text) && /(?:builder-recap-2026|2026\s*AI\s*Builder|style-sample\.json)/i.test(text);
 }
 
-export function cleanUserWithReason(text,agent) {
-  const raw = String(text ?? '').trim();
-  if (!raw) return {value:'',reason:null};
-  let value = stripShells(raw,agent);
+export function parseShells(text, agent, { automated = false } = {}) {
+  const input = String(text ?? '').trim();
+  if (!input) return { text: '', topControls: [], reason: null };
+  let kept = '', cursor = 0;
+  const stack = [];
+  const topControls = [];
+  for (const match of input.matchAll(shellTags)) {
+    const tag = match[2].toLowerCase();
+    if (agent !== 'codex' && codexOnlyTags.has(tag)) continue;
+    const end = match.index + match[0].length;
+    if (match[1]) {
+      if (!stack.length) continue;
+      if (stack[stack.length - 1] === tag) {
+        stack.pop();
+        if (!stack.length) cursor = end;
+      } else {
+        const open = stack.lastIndexOf(tag);
+        if (open < 0) continue;
+        stack.length = open;
+        if (!stack.length) cursor = end;
+      }
+    } else {
+      if (!stack.length) {
+        const before = input.slice(cursor, match.index);
+        if (tag !== 'system-reminder' && !/(?:^|\n)[ \t]*$/.test(before) && !(kept === '' && before.trim() === '')) continue;
+        if (kept.trim() === '' && before.trim() === '') topControls.push({ tag, attrs: match[3] ?? '' });
+        kept += before;
+      }
+      if (!match[0].endsWith('/>')) stack.push(tag);
+      else if (!stack.length) cursor = end;
+    }
+  }
+  let value = (kept + (stack.length ? '' : input.slice(cursor))).trim();
   if (/^(?:# AGENTS\.md instructions\b|<INSTRUCTIONS>)/.test(value)) {
     const end = value.indexOf('</INSTRUCTIONS>');
-    value = end < 0 ? '' : value.slice(end+'</INSTRUCTIONS>'.length).trim();
+    value = end < 0 ? '' : value.slice(end + '</INSTRUCTIONS>'.length).trim();
   }
-  if (!value) return {value:'',reason:'shell_or_meta'};
-  if (agent === 'codex' && /^Side conversation boundary\.(?:\s|$)/.test(value)) return {value:'',reason:'shell_or_meta'};
-  if (agent === 'claude-code' && /^(?:This session is being continued from a previous conversation\b|Background \(from the session that started this one\):)/.test(value)) return {value:'',reason:'shell_or_meta'};
-  if (clientUiInjectedPatterns.some(pattern=>pattern.test(value))) return {value:'',reason:'shell_or_meta'};
-  if (isRecapSelfPrompt(value) || automatedOrA2aPatterns.some(pattern=>pattern.test(value))) return {value:'',reason:'a2a_or_automation'};
-  return {value,reason:null};
+  if (agent === 'codex' && /^#\s*Files mentioned by the user:\s*\n/i.test(value)) {
+    const req = /\n##\s*My request:\s*\n([\s\S]*)$/i.exec(value);
+    if (req) value = req[1].trim();
+  }
+  if (!value) return { text: '', topControls, reason: 'shell_or_meta' };
+  if (agent === 'codex' && /^Side conversation boundary\.(?:\s|$)/.test(value)) return { text: '', topControls, reason: 'shell_or_meta' };
+  if (agent === 'claude-code' && /^(?:This session is being continued from a previous conversation\b|Background \(from the session that started this one\):)/.test(value)) return { text: '', topControls, reason: 'shell_or_meta' };
+  if (clientUiInjectedPatterns.some(pattern=>pattern.test(value))) return { text: '', topControls, reason: 'shell_or_meta' };
+  if (isRecapSelfPrompt(value)) return { text: '', topControls, reason: 'a2a_or_automation' };
+  if (!automated && automatedOrA2aPatterns.some(pattern=>pattern.test(value))) return { text: '', topControls, reason: 'a2a_or_automation' };
+  return { text: value, topControls, reason: null };
 }
 
-export function cleanUser(text,agent) {
-  return cleanUserWithReason(text,agent).value;
+export function cleanUserWithReason(text, agent, opts) {
+  const parsed = parseShells(text, agent, opts);
+  return { value: parsed.text, reason: parsed.reason };
+}
+
+export function cleanUser(text, agent, opts) {
+  return cleanUserWithReason(text, agent, opts).value;
+}
+
+const autoPromptRe = /^(?:\s*(?:Automation\s*:|\[(?:cron|scheduled|automation|scheduled\s+task)[^\]]*\]|Scheduled\s+task\s*:)|[\s\S]{0,160}(?:running\s+as\s+a\s+scheduled\s+automation|automated\s+scheduled\s+run|scheduled\s+background\s+automation))/i;
+export function isAutomationPrompt(text) {
+  return autoPromptRe.test(String(text ?? ''));
+}
+
+function stripFence(raw, marker) {
+  let i = raw.indexOf(marker);
+  if (i < 0) return raw;
+  let out = '', pos = 0;
+  const len = marker.length;
+  while (i >= 0) {
+    out += raw.slice(pos, i) + ' ';
+    const end = raw.indexOf(marker, i + len);
+    if (end < 0) return out;
+    pos = end + len;
+    i = raw.indexOf(marker, pos);
+  }
+  return out + raw.slice(pos);
+}
+
+function isIdentifierToken(m) {
+  if (m[0] === '$' || m[0] === '@' || m[0] === '/') return true;
+  let seenAlnum = false, seenSep = false;
+  for (let i = 0; i < m.length; i++) {
+    const c = m.charCodeAt(i);
+    const alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+    if (alnum) { if (seenSep) return true; seenAlnum = true; }
+    else if (seenAlnum && (c === 45 || c === 46 || c === 95 || c === 47)) seenSep = true;
+  }
+  return false;
 }
 
 const proseStripPatterns = [
-  /```[\s\S]*?```/g,
-  /~~~[\s\S]*?~~~/g,
+  /^[ \t]*(?:at\s+\S+\s+\([^)\n]+\)|File\s+"[^"]+",\s+line\s+\d+|Traceback \(most recent call last\):).*$/gm,
+  /^[ \t]*(?:(?:npm|yarn|pnpm|pip|uv|cargo|git|docker|node|python|brew)\s+(?:ERR!|WARN|error|warning)\b|(?:FATAL|ERROR|WARN(?:ING)?|HINT|Exception|(?:[A-Z]\w*)?Error|EACCES|ENOENT|ECONNREFUSED)\b[:\s])[^\p{Script=Han}\n]*$/gmu,
   /`[^`\n]+`/g,
   /https?:\/\/\S+|www\.\S+/gi,
-  /(?:[$@/][\w.:-]+|[\w.]+(?:[-_/][\w.]+)+)/g,
-  /[“「『"][^”」』"\n]{1,32}[”」』"]/g,
-  /(?<![\p{L}\p{N}])'[^'\n]{1,32}'(?![\p{L}\p{N}])/gu,
-  /^[ \t]*(?:at\s+\S+\s+\([^)\n]+\)|File\s+"[^"]+",\s+line\s+\d+|Traceback \(most recent call last\):).*$/gm,
-  /^[ \t]*(?:(?:npm|yarn|pnpm|pip|uv|cargo|git|docker|node|python|brew)\s+(?:ERR!|WARN|error|warning)\b|(?:FATAL|ERROR|WARN(?:ING)?|HINT|Exception|(?:[A-Z]\w*)?Error|EACCES|ENOENT|ECONNREFUSED)\b[:\s])[^\p{Script=Han}\n]*$/gmu
+  /[“「『"][^”」』"\n]{1,160}[”」』"]/g,
+  /(?<![\p{L}\p{N}])'[^'\n]{1,32}'(?![\p{L}\p{N}])/gu
 ];
 
 export function humanProse(text) {
-  let clean = String(text ?? '');
-  for (const pattern of proseStripPatterns) clean = clean.replace(pattern,' ');
-  return clean.trim();
+  let clean = stripFence(stripFence(String(text ?? ''), '```'), '~~~');
+  for (const pattern of proseStripPatterns) clean = clean.replace(pattern, ' ');
+  return clean.replace(/[$@/]?[\w.:/-]+/g, m => (isIdentifierToken(m) ? ' ' : m)).trim();
 }
 
 export function templateSignature(text) {

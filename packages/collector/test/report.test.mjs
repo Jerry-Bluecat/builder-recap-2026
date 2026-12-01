@@ -83,7 +83,12 @@ test('严格 Schema（嵌套类型、未知键、日历时间、Unicode 长度�
     r=>r.chat_style.bubbles=['🟡'],r=>r.generated_at='2026-02-30T00:00:00Z',r=>r.generated_at='2026-01-01',
     r=>r.coverage.adapters[0].files_parsed='2',r=>r.tool_usage.total_calls++,r=>r.rate_limit_hits=null,
     r=>r.heatmap_stories[0].slot_type='friday_or_monday',r=>r.top_project_name='好'.repeat(41),
-    r=>Object.assign(r,JSON.parse('{"constructor":1}')),r=>Object.defineProperty(r.chat_style,'__proto__',{enumerable:true,value:{}})
+    r=>Object.assign(r,JSON.parse('{"constructor":1}')),r=>Object.defineProperty(r.chat_style,'__proto__',{enumerable:true,value:{}}),
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:r.observed_tokens+1,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:300,auto_only_sessions:10,mixed_sessions:0,threads:10,messages:10,tokens:100,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:3,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:r.active_days+1,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:1,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};}
   ];
   for (const mutate of invalid) {const r=structuredClone(sample);mutate(r);assert.throws(()=>validateReport(r),undefined,String(mutate));}
   const r=structuredClone(sample);r.top_project_name='🟡'.repeat(40);validateReport(r);

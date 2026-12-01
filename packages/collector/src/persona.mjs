@@ -1,4 +1,5 @@
 import catalog from '../../../data/builder-personas.json' with { type: 'json' };
+import { clockScore } from './heatmap.mjs';
 
 const clamp = v => Math.min(1,Math.max(0,v));
 function shares(values) {
@@ -10,9 +11,7 @@ export function persona(report, phrases = new Map(report.top_phrases.map(p=>[p.i
   const style = r.chat_style;
   const n = Math.max(1,style.message_count);
   const sum = (...ids)=>ids.reduce((a,id)=>a+(phrases.get(id) ?? 0),0);
-  let late = 0, evening = 0;
-  for (const row of r.heatmap_7x24) row.forEach((v,h)=>{ if (h < 6) late += v; if (h >= 22) evening += v; });
-  const clock = clamp((2.6*late + 0.9*evening)/(0.75*n));
+  const clock = clockScore(r.heatmap_7x24, n);
   const prompting = clamp(0.6*clamp((style.avg_chars-12)/78)+0.4*(1-style.short_share));
   const roast = clamp((14*r.swear_count+2.2*sum('redo')+0.8*sum('go'))/n);
   const temper = clamp(0.5+(roast-clamp(3.5*style.polite_share))*0.65);

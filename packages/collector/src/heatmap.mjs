@@ -3,6 +3,12 @@ import { safeSamples, reportSafeClause, intentIds } from './clean.mjs';
 export function histogram() {
   return Array.from({length:7},()=>Array(24).fill(0));
 }
+export function clockScore(grid, total) {
+  let sum = 0, late = 0, evening = 0;
+  for (const row of grid ?? []) row.forEach((v, h) => { sum += v; if (h < 6) late += v; if (h >= 22) evening += v; });
+  const n = Math.max(1, total ?? sum);
+  return Math.min(1, Math.max(0, (2.6 * late + 0.9 * evening) / (0.75 * n)));
+}
 export function count(map, key, amount = 1) {
   map.set(key,(map.get(key) ?? 0) + amount);
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Act, I } from '../components/Act';
 import { BadgeIcon, Emblem } from '../components/Svg';
-import { catalog, personaOf } from '../lib/data';
+import { catalog, isLowSample, personaOf } from '../lib/data';
 import { useInView } from '../lib/hooks';
 import type { Persona as P, PersonaDetail, Report } from '../lib/types';
 
@@ -20,6 +20,40 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
   const p = detail.primary, s = detail.secondary;
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const conf = Math.round(bp.confidence * 100);
+  const insufficient = isLowSample(r);
+
+  if (insufficient) {
+    const auto = r.automation;
+    return (
+      <Act n={7} title={<>确诊暂缓：<span className="mark">真人样本不足</span></>} kicker="24 型人格只依据你的真人互动计算。当前真人发言太少，暂不硬贴确诊单。" className="persona-act">
+        <div className="persona-insufficient rv" style={I(1)} ref={ref}>
+          <span className="tag">样本门槛 · 至少需要 15 条真人有效发言</span>
+          <h3 className="serif">这份报告以账单与后台统计为主</h3>
+          <p>
+            本年度共识别到 <b className="mono">{r.chat_style.message_count}</b> 条真人有效发言
+            {auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0
+              ? `，另有 ${auto.auto_only_sessions} 场纯后台自动化会话（${auto.messages} 轮任务）已单独拆账，不冒充你的个人性格。`
+              : '，不足以稳定判断作息、话量、脾气与战法四条轴。'}
+            多亲自聊上几轮再回来，就能解锁完整 24 型人格病历。
+          </p>
+        </div>
+
+        <div className="badges rv" style={I(2)}>
+          <b className="serif badges-h">解锁徽章 <span className="mono mute">{detail.badges.length} / {catalog.badges.length}</span></b>
+          {detail.badges.length ? (
+            <ul>
+              {detail.badges.map((b, k) => (
+                <li key={b.id} style={I(k)} className="badge">
+                  <BadgeIcon motif={b.visual_motif} size={62} />
+                  <div><b>{b.name}</b><p>{b.desc}</p></div>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mute">今年一枚稀有徽章都没解锁。明年整点狠活。</p>}
+        </div>
+      </Act>
+    );
+  }
 
   return (
     <Act n={7} title={<>确诊结果：<span className="mark red">{p.title}</span></>} kicker="按作息、话量、脾气、活法四条确诊轴，给你开出了 2026 年度 AI Builder 病历确诊单。" className="persona-act">

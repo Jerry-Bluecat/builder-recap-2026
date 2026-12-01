@@ -3,7 +3,7 @@ import { Act, I } from '../components/Act';
 import { REPO_URL, StarIcon } from '../components/Repo';
 import { Modal, useToast } from '../components/ui';
 import { deleteReport, patchReport, tokens } from '../lib/api';
-import { validateReport } from '../lib/data';
+import { isLowSample, validateReport } from '../lib/data';
 import { copyText } from '../lib/draft';
 import { DAYS, hh, slotLabel, VISIBILITY } from '../lib/labels';
 import { renderLong, toBlob } from '../lib/poster';
@@ -181,7 +181,8 @@ function Exporter({ draft, detail, ok }: { draft: Draft; detail: PersonaDetail; 
     try {
       const c = await renderLong(draft, detail);
       const u = URL.createObjectURL(await toBlob(c));
-      const a = Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${draft.report.year}-${detail.primary.code}.png` });
+      const codeTag = isLowSample(draft.report) ? 'summary' : detail.primary.code;
+      const a = Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${draft.report.year}-${codeTag}.png` });
       a.click();
       setFull(u);
       toast('长图已生成，零上传');

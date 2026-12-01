@@ -6,6 +6,7 @@ import { Heatmap } from '../acts/Heatmap';
 import { Opening } from '../acts/Opening';
 import { Persona } from '../acts/Persona';
 import { Vibes } from '../acts/Vibes';
+import { isLowSample } from '../lib/data';
 import { useInView } from '../lib/hooks';
 import { agentName } from '../lib/labels';
 import { navigate, withBase } from '../lib/router';
@@ -80,13 +81,18 @@ function SideNav() {
 
 function Cover({ r, name, detail }: { r: Report; name: string; detail: PersonaDetail }) {
   const [ref, inV] = useInView<HTMLElement>(0.2);
+  const insufficient = isLowSample(r);
   return (
     <section className="cover" ref={ref} data-in={inV || undefined}>
-      <div className="cover-seal rv"><Emblem code={detail.primary.code} handle={detail.primary.handle} motif={detail.primary.visual_motif} size={340} /></div>
-      <p className="tag rv" style={{ '--i': 1 } as React.CSSProperties}>赛博急诊室 · 年度会诊出具</p>
+      {insufficient ? (
+        <div className="cover-seal neutral rv" aria-hidden><span className="neutral-seal serif">诊</span></div>
+      ) : (
+        <div className="cover-seal rv"><Emblem code={detail.primary.code} handle={detail.primary.handle} motif={detail.primary.visual_motif} size={340} /></div>
+      )}
+      <p className="tag rv" style={{ '--i': 1 } as React.CSSProperties}>{insufficient ? '赛博急诊室 · 年度使用账单与后台统计' : '赛博急诊室 · 年度会诊出具'}</p>
       <h1 className="serif cover-h rv" style={{ '--i': 2 } as React.CSSProperties}>
         <span className="cover-year mono">{r.year}</span>
-        AI Builder<br />病历确诊单
+        {insufficient ? <>AI Builder<br />年度使用简报</> : <>AI Builder<br />病历确诊单</>}
       </h1>
       <p className="cover-who rv" style={{ '--i': 3 } as React.CSSProperties}>就诊人 · <b>{name || '匿名 Builder'}</b></p>
       <a className="cover-down rv" style={{ '--i': 4 } as React.CSSProperties} href="#act-1"><span>往下翻，看体检报告</span><i>↓</i></a>

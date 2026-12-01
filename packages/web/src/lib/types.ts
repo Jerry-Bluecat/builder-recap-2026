@@ -9,7 +9,14 @@ export interface HeatmapStory {
 }
 export interface ChatStyle {
   message_count: number; avg_chars: number; short_share: number; question_share: number;
-  english_share: number; polite_share: number; bubbles?: string[]; summary?: string;
+  english_share: number; polite_share: number; sample_sufficient?: boolean; bubbles?: string[]; summary?: string;
+}
+export interface AutomationStats {
+  human_only_sessions: number; auto_only_sessions: number; mixed_sessions: number;
+  threads: number; messages: number; tokens: number;
+  session_share: number; token_share: number;
+  night_messages: number; night_share: number; mixed_clock_night: number; clock_flipped: boolean;
+  human_active_days: number; human_longest_streak_days: number;
 }
 export interface Report {
   schema_version: 1; collector_version: string; year: number; generated_at: string; timezone: string; coverage_end: string;
@@ -37,6 +44,7 @@ export interface Report {
   top_projects?: { name: string; sessions: number; tokens: number; share: number; days: number }[];
   latest_build: { date: string; time: string; model: string | null } | null;
   night_owl_share: number; rate_limit_hits: number | null;
+  automation?: AutomationStats;
   months: { month: number; tokens: number; sessions: number; top_camp: Camp; top_model?: string | null }[];
 }
 

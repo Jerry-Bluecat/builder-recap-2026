@@ -48,5 +48,17 @@ export function validateReport(report) {
   if (report.tool_usage.supported !== report.coverage.tool_usage_supported ||
       report.tool_usage.total_calls !== Object.values(report.tool_usage.buckets).reduce((a,b) => a+b, 0) ||
       (!report.tool_usage.supported && report.tool_usage.total_calls)) throw new Error('工具调用计数不一致');
+  if (report.automation) {
+    const a = report.automation;
+    if (a.tokens > report.observed_tokens) throw new Error('自动化 Token 不能超过实测 Token');
+    if (a.human_only_sessions + a.auto_only_sessions + a.mixed_sessions !== report.total_sessions) throw new Error('会话拆分合计与总会话数不符');
+    const expSessionShare = report.total_sessions ? +(a.auto_only_sessions / report.total_sessions).toFixed(6) : 0;
+    if (Math.abs(a.session_share - expSessionShare) > 1e-6) throw new Error('自动化会话占比不自洽');
+    const expTokenShare = report.observed_tokens ? +(a.tokens / report.observed_tokens).toFixed(6) : 0;
+    if (Math.abs(a.token_share - expTokenShare) > 1e-6) throw new Error('自动化 Token 占比不自洽');
+    if (a.night_messages > a.messages) throw new Error('自动化凌晨消息数不能超过自动化总消息数');
+    if (a.night_messages === 0 && a.night_share > 0) throw new Error('零凌晨自动化消息时凌晨占比必须为 0');
+    if (a.human_active_days > report.active_days || a.human_longest_streak_days > report.longest_streak_days) throw new Error('真人活跃口径不能超过全盘口径');
+  }
   return report;
 }

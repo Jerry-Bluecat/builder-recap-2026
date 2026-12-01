@@ -1,4 +1,4 @@
-import { heatmap, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
+import { heatmap, histogram, clockScore, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
 import { toolBucket, fingerprint, humanProse, templateSignature } from './clean.mjs';
 import { modelInfo, modelName } from './pricing.mjs';
 import { persona } from './persona.mjs';
@@ -90,14 +90,34 @@ function stats(map,key) {
   return map.get(key);
 }
 
+function streakStats(dateSet) {
+  const dates=[...dateSet].sort();
+  let last=0,streak=0,longest=0,peakMonth=null;
+  for (const date of dates) {
+    const day=Date.parse(date)/86400000;
+    streak=day===last+1 ? streak+1:1;
+    if (streak>longest) {longest=streak;peakMonth=+date.slice(5,7);}
+    last=day;
+  }
+  return {dates,longest,peakMonth};
+}
+
 export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolvedOptions().timeZone,systemTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone,now=new Date()}={}) {
   const local = localClock(timezone);
   const events = uniqueEvents(scan.events);
-  const owners = new Map(), sessionProjects = new Map();
+  const owners = new Map(), sessionProjects = new Map(), autoPhysical = new Map();
   const key = (agent,session)=>JSON.stringify([agent,session]);
   for (const e of events) {
-    if (e.owner && e.owner !== e.session) owners.set(key(e.agent,e.session),key(e.agent,e.owner));
-    if (e.project) sessionProjects.set(key(e.agent,e.session),e.project);
+    const physical = key(e.agent,e.session);
+    if (e.owner && e.owner !== e.session) owners.set(physical,key(e.agent,e.owner));
+    if (e.project) sessionProjects.set(physical,e.project);
+    if (e.turnAutomated === undefined) {
+      const conf = e.sourceConfidence ?? 0;
+      const cur = autoPhysical.get(physical);
+      if (!cur || conf > cur.confidence || (conf === cur.confidence && e.automated && !cur.automated)) {
+        autoPhysical.set(physical,{automated:Boolean(e.automated),confidence:conf});
+      }
+    }
   }
   const resolveOwner = physical => {
     let owner = physical;
@@ -106,23 +126,28 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     return owner;
   };
   const months = Array.from({length:12},(_,i)=>({month:i+1,tokens:0,sessions:new Set(),camps:new Map(),models:new Map()}));
-  const users = [], days = new Set(), sessions = new Set(), before = new Set();
+  const users = [], autoUsers = [], days = new Set(), humanDays = new Set(), sessions = new Set(), before = new Set();
+  const rootActivity = new Map(), autoThreads = new Set();
   const asiaHours = Array(24).fill(0);
   const byAgent = new Map(), byModel = new Map(), projects = new Map(), claudeDays = new Map();
   const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map();
   const buckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
   let assistant_chars=0,user_chars=0,swear_count=0,polite_count=0,short=0,questions=0,english=0,night=0;
   let hits=0, cost=0, flagship=0, latest=null, latestScore=-1;
-  let unpriced=0, repeatedFiltered=0, childHistoryFiltered=0;
-  // Attribute prompts to the next reply's model when the client omits the model on input.
-  const nextModel = new Map();
-  for (let i=events.length-1;i>=0;i--) {
-    const e=events[i], k=key(e.agent,e.session);
-    if (e.kind==='reply' || e.kind==='usage') nextModel.set(k,modelName(e.model));
-    if (e.kind==='user') {
-      if (!e.model) events[i]={...e,model:nextModel.get(k)};
-      nextModel.delete(k);
+  let unpriced=0, autoTokens=0, humanLate=0, autoLate=0, repeatedFiltered=0, childHistoryFiltered=0;
+  function resolveAuto(physical, isChild) {
+    const own = autoPhysical.get(physical);
+    if (own && (own.automated || own.confidence > 0)) return own.automated;
+    if (!isChild) return false;
+    let cur = owners.get(physical);
+    const seen = new Set([physical]);
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const st = autoPhysical.get(cur);
+      if (st && (st.automated || st.confidence > 0)) return st.automated;
+      cur = owners.get(cur);
     }
+    return false;
   }
   const templates = new Map();
   const eventSignatures = new Map();
@@ -130,6 +155,8 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     if (e.kind !== 'user') continue;
     const physical = key(e.agent,e.session);
     if (e.history && owners.has(physical)) continue;
+    const isAuto = e.turnAutomated !== undefined ? e.turnAutomated : resolveAuto(physical, Boolean(e.child));
+    if (isAuto) continue;
     const time = local(e.at);
     if (+time.date.slice(0,4) !== year) continue;
     const sig = templateSignature(e.value);
@@ -148,10 +175,14 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     const project = e.project ?? sessionProjects.get(owner);
     if (+time.date.slice(0,4)<year && project) before.add(project);
     if (+time.date.slice(0,4)!==year) continue;
+    const isAuto = e.turnAutomated !== undefined ? e.turnAutomated : resolveAuto(physical, Boolean(e.child));
     if (e.kind==='user' && e.history && owners.has(physical)) { childHistoryFiltered++; continue; }
-    if (e.kind==='user' && repeatedTemplates.has(eventSignatures.get(e))) { repeatedFiltered++; continue; }
+    if (e.kind==='user' && !isAuto && repeatedTemplates.has(eventSignatures.get(e))) { repeatedFiltered++; continue; }
     const month=months[time.month-1];
     days.add(time.date); sessions.add(owner); month.sessions.add(owner);
+    if (!rootActivity.has(owner)) rootActivity.set(owner,{hasHuman:false,hasAuto:false});
+    if (isAuto) { rootActivity.get(owner).hasAuto=true; autoThreads.add(physical); }
+    else rootActivity.get(owner).hasHuman=true;
     const info = modelInfo(e.model);
     const groups = [stats(byAgent,e.agent)];
     if (e.model) groups.push(stats(byModel,info.family));
@@ -160,6 +191,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     if (e.kind==='usage') {
       const {total,output} = e.value;
       month.tokens += total;
+      if (isAuto) autoTokens += total;
       count(month.camps,e.agent==='claude-code' ? 'claude' : agentsSet.has(e.agent) ? e.agent : 'other',total);
       if (e.model) count(month.models,info.family,total);
       for (const g of groups) g.tokens+=total;
@@ -169,9 +201,16 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       if (e.agent==='claude-code') count(claudeDays,JSON.stringify([time.date,e.model]),total);
     } else if (e.kind==='tool') buckets[toolBucket(e.value)]++;
     else if (e.kind==='limit') hits++;
-    else if (e.kind==='reply') assistant_chars+=e.value;
+    else if (e.kind==='reply') { if (!isAuto) assistant_chars+=e.value; }
     else if (e.kind==='user') {
+      if (isAuto) {
+        autoUsers.push({...time,value:e.value});
+        if (time.hour<6) autoLate++;
+        continue;
+      }
+      humanDays.add(time.date);
       users.push({...time,value:e.value});
+      if (time.hour<6) humanLate++;
       asiaHours[(new Date(e.at).getUTCHours()+8)%24]++;
       const len=[...e.value].length;
       user_chars+=len;
@@ -204,13 +243,14 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   }
   const observed=months.reduce((a,m)=>a+m.tokens,0);
   const total=observed+recovered;
-  const dates=[...days].sort();
-  let last=0,streak=0,longest=0,peakMonth=null;
-  for (const date of dates) {
-    const day=Date.parse(date)/86400000;
-    streak=day===last+1 ? streak+1:1;
-    if (streak>longest) {longest=streak;peakMonth=+date.slice(5,7);}
-    last=day;
+  const {dates,longest,peakMonth}=streakStats(days);
+  const {longest:humanLongest}=streakStats(humanDays);
+  let humanOnlySessions=0, autoOnlySessions=0, mixedSessions=0;
+  for (const owner of sessions) {
+    const a=rootActivity.get(owner);
+    if (a?.hasAuto && a?.hasHuman) mixedSessions++;
+    else if (a?.hasAuto) autoOnlySessions++;
+    else humanOnlySessions++;
   }
   const order=map=>[...map].sort(([ak,a],[bk,b])=>b.tokens-a.tokens || b.sessions.size-a.sessions.size || String(ak).localeCompare(String(bk),'en'));
   const share=(n,d)=>d ? +(n/d).toFixed(6):0;
@@ -224,10 +264,23 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     name:projLabel(p),sessions:s.sessions.size,tokens:s.tokens,share:share(s.tokens,observed),days:s.days.size
   }));
   const {heatmap_7x24,heatmap_stories,heatmap_cell_intents,style,phrases,bubbles}=heatmap(users);
+  const allGrid=histogram();
+  for (const u of users) allGrid[u.day][u.hour]++;
+  for (const u of autoUsers) allGrid[u.day][u.hour]++;
+  const cHuman=clockScore(heatmap_7x24,users.length);
+  const cAll=clockScore(allGrid,users.length+autoUsers.length);
   const supported = field=>scan.adapters.some(a=>a[field]);
   const coverage={adapters:scan.adapters.map(({agent,status,files_discovered,files_parsed,files_failed})=>({agent,status,files_discovered,files_parsed,files_failed})),
     rate_limit_supported:supported('rate_limit_supported'),tool_usage_supported:supported('tool_usage_supported')};
   const n=users.length;
+  const automation={
+    human_only_sessions:humanOnlySessions,auto_only_sessions:autoOnlySessions,mixed_sessions:mixedSessions,
+    threads:autoThreads.size,messages:autoUsers.length,tokens:autoTokens,
+    session_share:share(autoOnlySessions,sessions.size),token_share:share(autoTokens,observed),
+    night_messages:autoLate,night_share:share(autoLate,humanLate+autoLate),
+    mixed_clock_night:+cAll.toFixed(6),clock_flipped:cAll>=0.5 && cHuman<0.5,
+    human_active_days:humanDays.size,human_longest_streak_days:humanLongest
+  };
   const report={schema_version:1,collector_version:'1.0.0',year,generated_at:now.toISOString(),timezone,
     coverage_end:[year+'-12-31',local(now).date].sort()[0],coverage,
     agents:order(byAgent).map(([agent,s])=>({agent,sessions:s.sessions.size,observed_tokens:s.tokens})),
@@ -235,7 +288,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     observed_tokens:observed,recovered_tokens:recovered,total_tokens:total,estimated_usd:+cost.toFixed(4),pricing_version:'indicative-v1',
     flagship_token_share:share(flagship,total),user_chars,assistant_chars,swear_count,swear_top_word:ranked(swearWords)[0]?.[0] ?? null,
     swear_top_model:ranked(swearModels)[0]?.[0] ?? null,polite_count,top_phrases:ranked(phrases).slice(0,5).map(([id,count])=>({id,count})),
-    chat_style:{message_count:n,avg_chars:Math.round(user_chars/(n||1)),short_share:share(short,n),question_share:share(questions,n),english_share:share(english,n),polite_share:share(polite_count,n)},
+    chat_style:{message_count:n,avg_chars:Math.round(user_chars/(n||1)),short_share:share(short,n),question_share:share(questions,n),english_share:share(english,n),polite_share:share(polite_count,n),sample_sufficient:n>=15},
     tool_usage:{supported:coverage.tool_usage_supported,total_calls:Object.values(buckets).reduce((a,b)=>a+b,0),buckets},
     heatmap_7x24,heatmap_cell_intents,heatmap_stories,top_model:top?.family ?? null,top_model_short:top?.family ?? null,
     top_model_share:top?.share ?? 0,top_model_sessions:top?.sessions ?? 0,top_model_days:top?.days ?? 0,min_model:min?.family ?? null,
@@ -243,11 +296,11 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     top_project_name:project ? projLabel(project):null,
     top_project_share:share(projectStats?.tokens ?? 0,observed),top_project_sessions:projectStats?.sessions.size ?? 0,
     ...(topProjects.length ? {top_projects:topProjects} : {}),latest_build:latest,
-    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,
+    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,
     months:months.map(m=>({month:m.month,tokens:m.tokens,sessions:m.sessions.size,top_camp:ranked(m.camps)[0]?.[0] ?? 'other',top_model:ranked(m.models)[0]?.[0] ?? null}))};
   report.builder_persona=persona(report,phrases);
   if (bubbles.length>=3) report.chat_style.bubbles=bubbles;
-  if (n) {
+  if (n>=15) {
     const code=report.builder_persona.primary_code;
     const intro=code[1]==='B' ? '你一开口就直奔正题，键盘上很少有多余的字。':'你习惯把来龙去脉铺在桌上，连下一步怎么验收都交代得明明白白。';
     report.chat_style.summary=intro+(code[2]==='P' ? '催进度的时候还给我留一句客气话，我连想偷懒都得先掂量一下。':'我刚把这轮的活交上来，你的下一句已经在发送框里等着了。');
@@ -257,7 +310,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const filtered_user_messages={
     child_session:(scan.filtered?.child_session ?? 0)+childHistoryFiltered,
     shell_or_meta:scan.filtered?.shell_or_meta ?? 0,
-    a2a_or_automation:scan.filtered?.a2a_or_automation ?? 0,
+    a2a_or_automation:(scan.filtered?.a2a_or_automation ?? 0)+autoUsers.length,
     repeated_template:repeatedFiltered
   };
   return {report,style,diagnostics:{year,timezone,adapters:scan.adapters,unpriced_tokens:unpriced,
