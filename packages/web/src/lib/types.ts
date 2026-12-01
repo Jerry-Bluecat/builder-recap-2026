@@ -17,6 +17,13 @@ export interface AutomationStats {
   session_share: number; token_share: number;
   night_messages: number; night_share: number; mixed_clock_night: number; clock_flipped: boolean;
   human_active_days: number; human_longest_streak_days: number;
+  guard_rules?: number; aborted_runs?: number;
+}
+export interface VibeNotes {
+  operate_false_swears?: number;
+  polite_water_count?: number;
+  polite_water_top?: string | null;
+  ask_back_count?: number;
 }
 export interface Report {
   schema_version: 1; collector_version: string; year: number; generated_at: string; timezone: string; coverage_end: string;
@@ -45,6 +52,7 @@ export interface Report {
   latest_build: { date: string; time: string; model: string | null } | null;
   night_owl_share: number; rate_limit_hits: number | null;
   automation?: AutomationStats;
+  vibe_notes?: VibeNotes;
   months: { month: number; tokens: number; sessions: number; top_camp: Camp; top_model?: string | null }[];
 }
 

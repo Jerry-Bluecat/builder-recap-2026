@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fingerprint, plainText } from '../clean.mjs';
+import { fingerprint, plainText, parseShells } from '../clean.mjs';
 import { modelName } from '../pricing.mjs';
 import { records, event, message, limitError, instant, sessionState, markSessionSource } from './io.mjs';
 
@@ -135,7 +135,23 @@ export async function codex(file,ctx) {
   let turn;
   const available = new Map(), mirrors = new Map();
   function record(kind,id,time,text,isMirror,turnId) {
-    const entry = event(ctx,kind,id,time,text);
+    let payload = text, extra = {};
+    if (kind === 'user' && typeof text === 'string' && !ctx.child) {
+      const parsed = parseShells(text,'codex',{ automated: sessionState(ctx).automated });
+      if (!parsed.text && parsed.topControls.length) {
+        if (parsed.topControls.some(c=>c.tag === 'turn_aborted')) {
+          const at = instant(time);
+          event(ctx,'abort','abort:'+(turnId ?? (at !== null ? Math.floor(at/5000) : id)),time,1);
+        }
+        for (const c of parsed.topControls) if (c.tag === 'send_user_message_question_reply') {
+          const cid = /\b(?:call_id|tool_call_id)\s*=\s*["']([A-Za-z0-9_-]{2,128})["']/i.exec(c.attrs);
+          if (cid) event(ctx,'ask_reply',cid[1],time,1,{callId:cid[1]});
+        }
+      }
+      payload = parsed.text;
+      extra = { cleaned: true, cleanReason: parsed.reason };
+    }
+    const entry = event(ctx,kind,id,time,payload,extra);
     if (!entry) return;
     const key = fingerprint([turnId,kind,kind === 'user' ? entry.value : text]);
     if (isMirror) mirrors.set(entry,{key,turnId});
@@ -184,7 +200,8 @@ export async function codex(file,ctx) {
         record(kind,id,time,value,false,p.turn_id ?? turn);
       }
       if (['function_call','custom_tool_call','web_search_call'].includes(p.type)) {
-        event(ctx,'tool',p.call_id ?? id,time,p.name ?? 'web_search');
+        const callId = typeof p.call_id === 'string' && p.call_id.trim() ? p.call_id : undefined;
+        event(ctx,'tool',callId ?? id,time,p.name ?? 'web_search',callId ? {callId} : {});
       }
     }
   }
@@ -262,7 +279,10 @@ export async function kimi(file,ctx) {
     if (msg.type === 'TurnBegin') event(ctx,'user',id,time,p.user_input);
     if (msg.type === 'ContentPart' || msg.type === 'TextPart') event(ctx,'reply',id,time,p);
     if (msg.type === 'StatusUpdate') event(ctx,'usage',p.message_id ?? id,time,p.token_usage);
-    if (msg.type === 'ToolCall') event(ctx,'tool',p.id ?? id,time,p.function?.name ?? p.name);
+    if (msg.type === 'ToolCall') {
+      const callId = typeof p.id === 'string' && p.id.trim() ? p.id : undefined;
+      event(ctx,'tool',callId ?? id,time,p.function?.name ?? p.name,callId ? {callId} : {});
+    }
     if (/error/i.test(msg.type) && limitError(p)) event(ctx,'limit',id,time,1);
   }
 }

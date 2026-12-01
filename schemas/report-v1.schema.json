@@ -333,7 +333,19 @@
         "mixed_clock_night": { "type": "number", "minimum": 0, "maximum": 1 },
         "clock_flipped": { "type": "boolean" },
         "human_active_days": { "type": "integer", "minimum": 0, "maximum": 366 },
-        "human_longest_streak_days": { "type": "integer", "minimum": 0, "maximum": 366 }
+        "human_longest_streak_days": { "type": "integer", "minimum": 0, "maximum": 366 },
+        "guard_rules": { "type": "integer", "minimum": 0 },
+        "aborted_runs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "vibe_notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operate_false_swears": { "type": "integer", "minimum": 0 },
+        "polite_water_count": { "type": "integer", "minimum": 0 },
+        "polite_water_top": { "type": ["string", "null"], "maxLength": 24 },
+        "ask_back_count": { "type": "integer", "minimum": 0 }
       }
     },
     "months": {

@@ -58,6 +58,7 @@ export function validateReport(report) {
     if (Math.abs(a.token_share - expTokenShare) > 1e-6) throw new Error('自动化 Token 占比不自洽');
     if (a.night_messages > a.messages) throw new Error('自动化凌晨消息数不能超过自动化总消息数');
     if (a.night_messages === 0 && a.night_share > 0) throw new Error('零凌晨自动化消息时凌晨占比必须为 0');
+    if (a.guard_rules != null && a.guard_rules > a.messages) throw new Error('门禁规则数不能超过自动化总消息数');
     if (a.human_active_days > report.active_days || a.human_longest_streak_days > report.longest_streak_days) throw new Error('真人活跃口径不能超过全盘口径');
   }
   return report;

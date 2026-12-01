@@ -27,7 +27,10 @@ export function opencode(file,ctx) {
       for (const p of parts.iterate(row.id)) {
         const part = JSON.parse(p.data);
         if (part.type === 'text' && !part.synthetic && !part.ignored) chunks.push(part);
-        if (msg.role === 'assistant' && part.type === 'tool') event(ctx,'tool',part.callID ?? p.id,part.state?.time?.start ?? p.time_created ?? time,part.tool);
+        if (msg.role === 'assistant' && part.type === 'tool') {
+          const callId = typeof part.callID === 'string' && part.callID.trim() ? part.callID : undefined;
+          event(ctx,'tool',callId ?? p.id,part.state?.time?.start ?? p.time_created ?? time,part.tool,callId ? {callId} : {});
+        }
       }
       const t = msg.tokens;
       message(ctx,{role:msg.role,content:chunks,usage:t && {...t,cacheRead:t.cache?.read,cacheWrite:t.cache?.write,

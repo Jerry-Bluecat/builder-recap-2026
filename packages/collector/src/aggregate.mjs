@@ -1,5 +1,5 @@
 import { heatmap, histogram, clockScore, count, ranked, timezoneEasterEgg } from './heatmap.mjs';
-import { toolBucket, fingerprint, humanProse, templateSignature } from './clean.mjs';
+import { toolBucket, fingerprint, humanProse, templateSignature, isAskBackTool, hasGuardRule } from './clean.mjs';
 import { modelInfo, modelName } from './pricing.mjs';
 import { persona } from './persona.mjs';
 import { validateReport } from './validate.mjs';
@@ -43,18 +43,31 @@ function uniqueEvents(events) {
   });
 }
 
+const SWEAR_QUICK_RE = /卧槽|我操|他妈的|傻逼|妈的|fuck|shit/i;
+const OPERATE_QUICK_RE = /我操[作控]/u;
 const SWEAR_EXTRA_STRIP = [
   /\b(?:(?:stop|shop)\s+that\s+shit|no\s+shit)\b/gi
 ];
-const SWEAR_RE = /卧槽|我操(?![作控纵心盘办刀持练劳守行场]|个心)|他妈的|傻逼|(?<![我爸老妈大姑姨奶干后亲继])妈的|(?<![\p{L}\p{N}_/$\\-])(?:fuck|shit)(?![\p{L}\p{N}_/-])/giu;
+const SWEAR_RE = /卧槽|我操(?![作控纵心盘演办刀持练劳守行场]|个心)|他妈的|傻逼|(?<![我爸妈爹娘奶爷阿老大姑姨叔舅姐哥弟妹干后亲继])妈的|(?<![\p{L}\p{N}_/$\\-])(?:fuck|shit)(?![\p{L}\p{N}_/-])/giu;
+const OPERATE_FALSE_RE = /我操[作控]/gu;
 
 export function matchSwears(text) {
-  let clean = humanProse(text);
+  const raw = String(text ?? '');
+  if (!SWEAR_QUICK_RE.test(raw)) return [];
+  let clean = humanProse(raw);
   for (const re of SWEAR_EXTRA_STRIP) clean = clean.replace(re, ' ');
   return clean.match(SWEAR_RE) ?? [];
 }
 
-const POLITE_NEGATION = /(?:(?:从来)?(?:不|没|没有|别|不要)(?:说|用|打|发|写)过?|\b(?:never|don't|do\s+not)\s+(?:say|use|write))\s*(?:谢谢|感谢|辛苦|麻烦|请帮我|请问|please|thanks|thank\s+you)/giu;
+export function matchOperateFalseSwears(text) {
+  const raw = String(text ?? '');
+  if (!OPERATE_QUICK_RE.test(raw)) return [];
+  return humanProse(raw).match(OPERATE_FALSE_RE) ?? [];
+}
+
+const RAW_POLITE_RE = /谢谢|感谢|辛苦|麻烦|请|\b(?:please|thanks?|thank\s+you)\b/i;
+const POLITE_NEGATION = /(?:(?:(?:从来)?(?:不用|不必|无需|不需要|不|没|没有|别|不要)\s*(?:再)?(?:说|讲|用|打|发|写)过?|(?:不用|不必|无需|不需要)\s*(?:再)?)\s*(?:客气|谢谢|多谢|感谢|辛苦|麻烦|请帮我|请问|please|thanks?|thank\s+you)|\b(?:(?:never|don't|do\s+not)\s+(?:say|use|write)\s+(?:please|thanks?|thank\s+you)|(?:no\s+need\s+to|don't|do\s+not)\s+thank\b))/giu;
+const POLITE_NEGATION_TEST = new RegExp(POLITE_NEGATION.source, 'iu');
 const POLITE_RULES = [
   ['thanks', /谢谢|多谢|非常感谢|感谢(?:你|您|啦|了|帮忙|协助|解答|支持|大佬)?(?!使用|阅读|关注|观看|收看|收听|订阅|转发|点赞|分享)|(?<![\p{L}\p{N}_/$\\-])(?:thanks|thank\s+you|thank\s+u|thx)(?![\p{L}\p{N}_/-])/iu],
   ['xinku', /(?<![太好很真挺不最有多这那])辛苦(?:了|啦|你|您|帮|看|查|改|跑|写|做|整理|处理|确认|跟进|一下)|^辛苦[！!。.~～]*$/u],
@@ -83,6 +96,18 @@ export function matchPolite(text) {
   if (!target.trim()) return null;
   for (const [kind, re] of POLITE_RULES) if (re.test(target)) return kind;
   return null;
+}
+
+function politeWaterReason(text) {
+  const s = String(text ?? '');
+  if (/请求|申请|邀请|请假|请客|请柬|请愿|请帖|聘请|敦请|报请|提请|呈请|回请|宴请|请示/u.test(s)) return '请求/申请/邀请';
+  if (/(?:太|好|真|挺|很|有点儿?|特别|非常|实在|这么|那么|更|最|嫌|怕|省得|免得|惹|找|添|出|遇到|带来|制造|避免|解决|搞出)\s*麻烦|麻烦(?:死了|极了|透了|得很|事儿?|不断|太多|太大|一堆)/u.test(s)) return '吐槽「太麻烦」';
+  if (POLITE_NEGATION_TEST.test(s)) return '否定客气话';
+  if (/```|`[^`\n]+`|https?:\/\/|www\./i.test(s)) return '代码/链接';
+  if (/[“「『"][^”」』"\n]{1,160}[”」』"]|(?<![\p{L}\p{N}])'[^'\n]{1,32}'(?![\p{L}\p{N}])/u.test(s)) return '引文摘录';
+  if (/^[ \t]*(?:(?:npm|yarn|pnpm|pip|uv|cargo|git|docker|node|python|brew)\s+(?:ERR!|WARN)|(?:FATAL|ERROR|EACCES|ENOENT)\b)/im.test(s) || ([...s].length > 200 && s.split(/\r?\n/).filter(Boolean).length >= 3 && /^#{1,6}\s/.test(s.trim())) || ([...s].length > 400 && s.split(/\r?\n/).filter(Boolean).length >= 5)) return '粘贴长文档/报错';
+  if (/请勿|请(?:严格|注意|确保|遵循|按|不要|先|再|在|将|把)|\bplease\s+(?:note|ensure|verify|follow|return|output)\b/iu.test(s)) return '公告/裸「请」指令';
+  return '语境误伤';
 }
 
 function stats(map,key) {
@@ -130,11 +155,12 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const rootActivity = new Map(), autoThreads = new Set();
   const asiaHours = Array(24).fill(0);
   const byAgent = new Map(), byModel = new Map(), projects = new Map(), claudeDays = new Map();
-  const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map();
+  const swearWords = new Map(), swearModels = new Map(), politeBreakdown = new Map(), waterReasons = new Map(), askIds = new Set();
   const buckets = {read_explore:0,edit_write:0,bash_exec:0,web_search:0,subagent:0,other:0};
   let assistant_chars=0,user_chars=0,swear_count=0,polite_count=0,short=0,questions=0,english=0,night=0;
   let hits=0, cost=0, flagship=0, latest=null, latestScore=-1;
   let unpriced=0, autoTokens=0, humanLate=0, autoLate=0, repeatedFiltered=0, childHistoryFiltered=0;
+  let operateFalseSwears=0, politeWaterCount=0, guardRules=0, abortedRuns=0;
   function resolveAuto(physical, isChild) {
     const own = autoPhysical.get(physical);
     if (own && (own.automated || own.confidence > 0)) return own.automated;
@@ -176,6 +202,8 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     if (+time.date.slice(0,4)<year && project) before.add(project);
     if (+time.date.slice(0,4)!==year) continue;
     const isAuto = e.turnAutomated !== undefined ? e.turnAutomated : resolveAuto(physical, Boolean(e.child));
+    if (e.kind==='abort') { if (isAuto) abortedRuns++; continue; }
+    if (e.kind==='ask_reply') { if (e.callId) askIds.add(JSON.stringify([e.agent,e.session,e.callId])); continue; }
     if (e.kind==='user' && e.history && owners.has(physical)) { childHistoryFiltered++; continue; }
     if (e.kind==='user' && !isAuto && repeatedTemplates.has(eventSignatures.get(e))) { repeatedFiltered++; continue; }
     const month=months[time.month-1];
@@ -199,13 +227,17 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       if (!info.input) unpriced+=total;
       if (info.flagship) flagship+=total;
       if (e.agent==='claude-code') count(claudeDays,JSON.stringify([time.date,e.model]),total);
-    } else if (e.kind==='tool') buckets[toolBucket(e.value)]++;
-    else if (e.kind==='limit') hits++;
+    } else if (e.kind==='tool') {
+      buckets[toolBucket(e.value)]++;
+      if (isAskBackTool(e.value) && e.callId) askIds.add(JSON.stringify([e.agent,e.session,e.callId]));
+    } else if (e.kind==='limit') hits++;
     else if (e.kind==='reply') { if (!isAuto) assistant_chars+=e.value; }
     else if (e.kind==='user') {
       if (isAuto) {
         autoUsers.push({...time,value:e.value});
         if (time.hour<6) autoLate++;
+        if (hasGuardRule(e.value)) guardRules++;
+        if (RAW_POLITE_RE.test(e.value)) { politeWaterCount++; count(waterReasons,'后台模板词'); }
         continue;
       }
       humanDays.add(time.date);
@@ -219,8 +251,10 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       if (/[a-z]/i.test(e.value) && (e.value.match(/[a-z]/gi)?.length ?? 0)>len/2) english++;
       const politeKind = matchPolite(e.value);
       if (politeKind) { polite_count++; count(politeBreakdown, politeKind); }
+      else if (RAW_POLITE_RE.test(e.value)) { politeWaterCount++; count(waterReasons,politeWaterReason(e.value)); }
       const swears=matchSwears(e.value);
       swear_count+=swears.length;
+      operateFalseSwears+=matchOperateFalseSwears(e.value).length;
       for (const word of swears) count(swearWords,word.toLowerCase());
       if (swears.length && e.model) count(swearModels,info.family,swears.length);
       if (time.hour>=2 && time.hour*60+time.minute<330) night++;
@@ -279,7 +313,14 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     session_share:share(autoOnlySessions,sessions.size),token_share:share(autoTokens,observed),
     night_messages:autoLate,night_share:share(autoLate,humanLate+autoLate),
     mixed_clock_night:+cAll.toFixed(6),clock_flipped:cAll>=0.5 && cHuman<0.5,
-    human_active_days:humanDays.size,human_longest_streak_days:humanLongest
+    human_active_days:humanDays.size,human_longest_streak_days:humanLongest,
+    guard_rules:guardRules,aborted_runs:abortedRuns
+  };
+  const vibe_notes={
+    operate_false_swears:operateFalseSwears,
+    polite_water_count:politeWaterCount,
+    polite_water_top:ranked(waterReasons)[0]?.[0] ?? null,
+    ask_back_count:askIds.size
   };
   const report={schema_version:1,collector_version:'1.0.0',year,generated_at:now.toISOString(),timezone,
     coverage_end:[year+'-12-31',local(now).date].sort()[0],coverage,
@@ -296,7 +337,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
     top_project_name:project ? projLabel(project):null,
     top_project_share:share(projectStats?.tokens ?? 0,observed),top_project_sessions:projectStats?.sessions.size ?? 0,
     ...(topProjects.length ? {top_projects:topProjects} : {}),latest_build:latest,
-    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,
+    night_owl_share:share(night,n),rate_limit_hits:coverage.rate_limit_supported ? hits:null,automation,vibe_notes,
     months:months.map(m=>({month:m.month,tokens:m.tokens,sessions:m.sessions.size,top_camp:ranked(m.camps)[0]?.[0] ?? 'other',top_model:ranked(m.models)[0]?.[0] ?? null}))};
   report.builder_persona=persona(report,phrases);
   if (bubbles.length>=3) report.chat_style.bubbles=bubbles;

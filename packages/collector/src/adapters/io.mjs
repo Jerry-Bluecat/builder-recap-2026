@@ -127,7 +127,7 @@ export function event(ctx, kind, id, time, value, extra = {}) {
   if (at === null) { ctx.missingTime++; return; }
   if (kind === 'reply') value = [...plainText(value)].length;
   if (kind === 'usage') value = tokens(value);
-  if (!value && kind !== 'limit') return;
+  if (!value && !['limit','abort','ask_reply'].includes(kind)) return;
   const turnAuto = extra.turnAutomated !== undefined ? Boolean(extra.turnAutomated) : st.lastTurnAuto;
   const automated = extra.automated !== undefined ? Boolean(extra.automated) : (turnAuto !== undefined ? turnAuto : st.automated);
   const { cleaned: _cleaned, cleanReason: _cleanReason, ...restExtra } = extra;
@@ -156,7 +156,8 @@ export function message(ctx, msg, id, time) {
     if (!part) continue;
     const name = typeof part === 'string' ? part : part.function?.name ?? part.toolName ?? part.tool_name ?? part.name;
     if (name && (['tool_use','tool-call','toolCall','tool_call','function','tool_request','toolRequest'].includes(part.type) || msg.toolCalls?.includes(part) || msg.tool_calls?.includes(part))) {
-      event(ctx,'tool',part.id ?? part.call_id ?? fingerprint([id,time,i,name]),part.timestamp ?? time,name,extra);
+      const callId = typeof part === 'object' && typeof (part.id ?? part.call_id ?? part.callId) === 'string' && (part.id ?? part.call_id ?? part.callId).trim() ? (part.id ?? part.call_id ?? part.callId) : undefined;
+      event(ctx,'tool',callId ?? fingerprint([id,time,i,name]),part.timestamp ?? time,name,{...extra,...(callId ? {callId} : {})});
     }
   }
 }

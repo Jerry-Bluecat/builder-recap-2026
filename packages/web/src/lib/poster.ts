@@ -238,7 +238,10 @@ function statsGrid(ctx: Ctx, d: Draft, y: number) {
   const daysSub = hasAuto && auto.human_active_days < r.active_days
     ? `含后台 ${int(r.active_days)} 天 · 纯后台 ${pct(auto.session_share)}`
     : hasAuto ? `共 ${int(r.total_sessions)} 场 · 纯后台 ${pct(auto.session_share)}` : `共 ${int(r.total_sessions)} 场对话`;
-  const swearSub = r.swear_count === 0 ? '全年零脏话' : r.swear_top_word ? `最爱「${r.swear_top_word}」` : '偶尔红温';
+  const falseOps = r.vibe_notes?.operate_false_swears ?? 0;
+  const swearSub = r.swear_count === 0
+    ? (falseOps > 0 ? `零脏话 · 平反 ${int(falseOps)} 处「我操作」` : '全年零脏话')
+    : r.swear_top_word ? `最爱「${r.swear_top_word}」` : '偶尔红温';
   const meritSub = r.rate_limit_hits !== null ? `429 限流 ${int(r.rate_limit_hits)} 次` : `每百句 ${Math.round(r.chat_style.polite_share * 100)} 句客气`;
 
   const items = [

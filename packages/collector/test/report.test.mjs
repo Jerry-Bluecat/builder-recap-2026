@@ -4,7 +4,7 @@ import { heatmap, histogram, timezoneEasterEgg } from '../src/heatmap.mjs';
 import { modelInfo } from '../src/pricing.mjs';
 import { persona } from '../src/persona.mjs';
 import { safeSamples,toolBucket } from '../src/clean.mjs';
-import { matchSwears, matchPolite } from '../src/aggregate.mjs';
+import { matchSwears, matchOperateFalseSwears, matchPolite } from '../src/aggregate.mjs';
 import { validateReport } from '../src/validate.mjs';
 import sample from '../../../fixtures/sample-report.json' with {type:'json'};
 import catalog from '../../../data/builder-personas.json' with {type:'json'};
@@ -87,6 +87,7 @@ test('严格 Schema（嵌套类型、未知键、日历时间、Unicode 长度�
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:r.observed_tokens+1,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
     r=>{r.automation={human_only_sessions:300,auto_only_sessions:10,mixed_sessions:0,threads:10,messages:10,tokens:100,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:3,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};},
+    r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:2,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5,guard_rules:3};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:0,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:r.active_days+1,human_longest_streak_days:5};},
     r=>{r.automation={human_only_sessions:359,auto_only_sessions:0,mixed_sessions:0,threads:0,messages:0,tokens:0,session_share:0,token_share:1,night_messages:0,night_share:0,mixed_clock_night:0,clock_flipped:false,human_active_days:10,human_longest_streak_days:5};}
   ];
@@ -210,20 +211,30 @@ test('国粹匹配过滤技能标识符、链接、代码、引用词例与中�
     '帮我操作一下并让我操控这个按钮，别让我操心了',
     '这个活动是我操盘和操办的，我操刀重写一版',
     '把我妈的手机号和老妈的生日脱敏掉，大妈的广场舞别算脏话',
-    "文档里把 'shit' 这个词删掉"
+    '妈妈的手机和老妈的生日日程',
+    "文档里把 'shit' 这个词删掉",
+    '读取 foo__bar.shit 和 a--b/c.fuck 路径以及 shit.js 文件',
+    '```js\n// 未闭合代码围栏里的 shit 不应误计',
+    '引文说「这是一段超过四十个字的英文转录摘录，里面原话提到 oh shit and what the fuck 但只是引用原文」'
   ]) assert.deepEqual(matchSwears(clean),[],clean);
-  assert.deepEqual(matchSwears('卧槽又崩了，oh shit! what the fuck?'),['卧槽','shit','fuck']);
+  assert.deepEqual(matchOperateFalseSwears('我操作了一下，顺手再让我操控看看'),['我操作','我操控']);
+  assert.deepEqual(matchOperateFalseSwears('我操又崩了'),[]);
+  assert.deepEqual(matchSwears('我操又崩了，卧槽，oh shit! what the fuck?'),['我操','卧槽','shit','fuck']);
   assert.deepEqual(matchSwears('我操作完还是报错，我操！'),['我操']);
   assert.deepEqual(matchSwears("it's total shit, don't merge it"),['shit']);
   assert.deepEqual(matchSwears('妈的又挂了，他妈的怎么回事'),['妈的','他妈的']);
+  const t0=performance.now();
+  assert.deepEqual(matchSwears('foo_bar_baz_'.repeat(5000)+'a'.repeat(50000)+' shit'),['shit']);
+  assert.ok(performance.now()-t0<500);
 });
 
-test('礼貌用语区分真实人情味与裸请字、吐槽麻烦、报错和粘贴长文档',()=>{
+test('礼貌用语区分真实人情味与裸请字、吐槽麻烦、报错、否定客气和粘贴长文档',()=>{
   for (const [text,expected] of [
     ['谢谢，先跑测试','thanks'],
     ['多谢大佬帮忙','thanks'],
     ['thanks a lot!','thanks'],
     ['辛苦了，休息会','xinku'],
+    ['辛苦了，帮我核对下接口请求','xinku'],
     ['还是报错，麻烦看看','mafan'],
     ['麻烦帮我改一下样式','mafan'],
     ['请帮我查一下这个接口为什么 500','qingbang'],
@@ -247,6 +258,11 @@ test('礼貌用语区分真实人情味与裸请字、吐槽麻烦、报错和�
     'API 请求超时了，先申请一下权限再邀请测试账号',
     '这个逻辑太麻烦了，最麻烦的是状态同步，怕麻烦就先重构',
     '请严格按照规范输出 JSON，请注意不要遗漏字段，请确保测试通过',
+    '文案里写着「请帮我看看」',
+    '公告提示请勿外传',
+    '不用 thanks，直接改完就行',
+    '不用说谢谢，我自己来',
+    '看下 `please_retry` 和 https://example.com/please',
     '写这个功能太辛苦了，根本跑不通',
     '感谢阅读本期文档，感谢使用本工具',
     'Error: EACCES permission denied. Please run npm install',

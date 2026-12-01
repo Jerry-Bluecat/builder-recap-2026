@@ -416,7 +416,50 @@ test('纯自动化不回退冒充真人；夜间自动化翻转作息触发替�
   assert.equal(rMix.longest_streak_days,4);
 });
 
-test('多级孙线程继承中间祖先自动化、混合会话切回真人重置',async t=>{
+test('唯一 call_id 敲门计数、门禁规则与实际中断拆清、我操作平反与礼貌脱水',async t=>{
+  const box=sandbox(t);
+  const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
+  box.jsonl('.codex/sessions/rollout-ask.jsonl',[
+    row('session_meta',{id:'ask-1',cwd:'/tmp/p',thread_source:'user'}),
+    row('response_item',{type:'message',role:'user',content:'我操作了一下接口请求，这样改太麻烦了'}),
+    row('response_item',{type:'function_call',call_id:'q1',name:'request_user_input_async'}),
+    row('response_item',{type:'message',role:'user',content:'<send_user_message_question_reply call_id="q1">选方案A</send_user_message_question_reply>'}),
+    row('response_item',{type:'message',role:'user',content:'<send_user_message_question_reply>无ID回复不应盲加一</send_user_message_question_reply>'}),
+    row('response_item',{type:'message',role:'user',content:'请帮我保留接口不要改'})
+  ]);
+  box.jsonl('.codex/sessions/rollout-guard.jsonl',[
+    row('session_meta',{id:'guard-1',cwd:'/tmp/p',thread_source:'automation'}),
+    row('response_item',{type:'message',role:'user',content:'定时巡检，严禁自动发送，需人工确认'}),
+    row('response_item',{type:'message',role:'user',content:'<turn_aborted>stopped</turn_aborted>'}),
+    row('response_item',{type:'message',role:'user',content:'刷新每日汇总'})
+  ]);
+  box.jsonl('.claude/projects/p/a.jsonl',[
+    user('cl-ask','u1','帮我整理'),
+    {type:'assistant',sessionId:'cl-ask',timestamp:stamp,uuid:'r1',message:{id:'m1',role:'assistant',model:'claude-opus',content:[{type:'tool_use',id:'ask-cl',name:'AskUserQuestion'}]}}
+  ]);
+  box.jsonl('.gemini/antigravity/brain/agy-ask/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>开始吧</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'问你一个问题',tool_calls:[{id:'ask-agy',name:'ask_question'}]}}
+  ]);
+  const wire=(type,payload)=>({timestamp:Date.parse(stamp)/1000,message:{type,payload}});
+  box.jsonl('.kimi-code/sessions/k-ask/wire.jsonl',[
+    wire('TurnBegin',{user_input:'看下状态'}),
+    wire('ToolCall',{id:'ask-kimi',function:{name:'ask_question'}})
+  ]);
+
+  const {report:r}=await box.report('UTC');
+  assert.equal(r.swear_count,0);
+  assert.equal(r.vibe_notes.operate_false_swears,1);
+  assert.equal(r.polite_count,1);
+  assert.equal(r.vibe_notes.polite_water_count,1);
+  assert.equal(r.vibe_notes.polite_water_top,'请求/申请/邀请');
+  assert.equal(r.vibe_notes.ask_back_count,4);
+  assert.equal(r.automation.guard_rules,1);
+  assert.equal(r.automation.aborted_runs,1);
+  assert.equal(r.chat_style.message_count,5);
+});
+
+test('多级孙线程继承中间祖先自动化、混合会话切回真人重置、以及无 ID 提问/正文标签不误加',async t=>{
   const box=sandbox(t);
   const row=(type,payload,timestamp=stamp)=>({type,payload,timestamp});
   box.jsonl('.codex/sessions/rollout-grand-root.jsonl',[
@@ -446,12 +489,20 @@ test('多级孙线程继承中间祖先自动化、混合会话切回真人重�
     {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'纯交互无标签'}},
     {timestamp:stamp,step_index:4,step:{type:'PLANNER_RESPONSE',source:'MODEL',content:'好',input_tokens:6,output_tokens:2}}
   ]);
+  box.jsonl('.codex/sessions/rollout-noise.jsonl',[
+    row('session_meta',{id:'noise-1',cwd:'/tmp/g',thread_source:'automation'}),
+    row('response_item',{type:'message',role:'user',content:'解释文档里的 <turn_aborted> 标记和 <send_user_message_question_reply question_id=demo> 示例'}),
+    row('response_item',{type:'function_call',name:'request_user_input_async'})
+  ]);
 
   const {report:r}=await box.report('UTC');
   assert.equal(r.automation.tokens,10+20+15+12);
-  assert.equal(r.automation.threads,4);
+  assert.equal(r.automation.threads,5);
   assert.equal(r.automation.mixed_sessions,3);
+  assert.equal(r.automation.auto_only_sessions,1);
   assert.equal(r.assistant_chars,3);
+  assert.equal(r.vibe_notes.ask_back_count,0);
+  assert.equal(r.automation.aborted_runs,0);
 });
 
 test('DSH 旧格式与 chatLog 混合会话切回真人时重置轮次自动化状态',async t=>{

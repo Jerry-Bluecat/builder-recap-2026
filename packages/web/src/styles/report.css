@@ -265,7 +265,10 @@
 .muyu:active .muyu-stick { transform: rotate(-12deg); }
 .merit-plus { position: absolute; left: 10px; top: -10px; font-style: normal; font-weight: 800; color: var(--amber); white-space: nowrap; animation: merit .9s var(--ease) forwards; pointer-events: none; }
 @keyframes merit { to { transform: translateY(-46px); opacity: 0; } }
-.merit p { max-width: calc(100% - 90px); }
+.merit p { max-width: calc(100% - 104px); }
+.vcard-note { margin-top: 10px !important; padding-top: 10px; border-top: 1px dashed var(--line2); font-size: 12.5px !important; color: var(--mute) !important; line-height: 1.55; }
+.vcard-note b { color: var(--lime); }
+.vibe-egg { margin: -24px 0 42px; }
 .throttle .vnum { color: var(--violet); }
 .throttle.na .vnum { color: var(--mute); }
 .phrases-h { font-size: 24px; display: block; margin-bottom: 18px; }

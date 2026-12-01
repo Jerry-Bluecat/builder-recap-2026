@@ -159,6 +159,17 @@ export function isAutomationPrompt(text) {
   return autoPromptRe.test(String(text ?? ''));
 }
 
+const askBackToolRe = /^(?:request_user_input(?:_async)?|ask_user_question|askuserquestion|ask_question|ask_user)$/i;
+export function isAskBackTool(name) {
+  const tool = String(name ?? '').split(/__|\./).pop();
+  return askBackToolRe.test(tool);
+}
+
+const guardRuleRe = /(?:门禁|停机|停止执行|立即停止|直接停|遇错即停|禁止(?:自动|直接)?(?:发送|外发|覆盖|删除|推送|修改|执行)|严禁(?:全表|覆盖|删除|发送|修改)|先确认|需确认|待确认|人工确认|不要自动发|只读不写|dry[\s-]?run|fail[\s-]?fast|stop\s+immediately|do\s+not\s+(?:send|push|delete|overwrite|modify)|ask\s+before|require\s+confirmation|send\s*=\s*false|schedule\s*=\s*false)/i;
+export function hasGuardRule(text) {
+  return guardRuleRe.test(String(text ?? ''));
+}
+
 function stripFence(raw, marker) {
   let i = raw.indexOf(marker);
   if (i < 0) return raw;
