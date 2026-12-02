@@ -5,7 +5,9 @@ import { modelName } from '../pricing.mjs';
 import { records, event, message, limitError, instant, sessionState, markSessionSource } from './io.mjs';
 
 const claudeControlRows = new Set(['last-prompt','custom-title','agent-name','api-request-shape','api-request-blob',
-  'api-request','queue-operation','attachment','file-history-snapshot','atis-latch']);
+  'api-request','queue-operation','attachment','file-history-snapshot','file-history-delta','atis-latch',
+  'mode','tools-used','derived-from','data-flow-records','relocated','bridge-session','frame-link',
+  'artifact-comment-monitor','artifact-autoreact-ledger','ai-title','permission-mode','session-owner']);
 const childOrigin = /^(?:subagent|sub_agent|teammate|swarm|worker|hook|mcp|system)$/i;
 const autoOrigin = /^(?:automation|automated|cron|scheduled|timer|background|exec|headless|sdk)$/i;
 
@@ -55,6 +57,16 @@ export async function chatLog(file, ctx) {
       }
       if (row.type === 'cost-state') {
         costState = {modelUsage:row.modelUsage,startTime:row.startTime,session:row.sessionId ?? ctx.session};
+        continue;
+      }
+      if (row.type === 'derived-from' && Array.isArray(row.sessions)) {
+        const child = row.sessionId ?? row.session_id ?? ctx.session;
+        if (child) {
+          if (!ctx.derived) ctx.derived = [];
+          for (const s of row.sessions) {
+            if (typeof s?.id === 'string' && s.id && s.id !== child) ctx.derived.push([child, s.id]);
+          }
+        }
         continue;
       }
       if (claudeControlRows.has(row.type)) continue;

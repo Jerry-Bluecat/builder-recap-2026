@@ -17,25 +17,104 @@ function localClock(timezone) {
   };
 }
 
-function uniqueEvents(events) {
-  const unique = new Map();
+const CLAUDE_MSG_ID_RE = /^msg_[A-Za-z0-9]{16,}$/;
+const CLAUDE_TOOL_ID_RE = /^toolu_[A-Za-z0-9]{16,}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isGlobalClaudeId(e) {
+  if (e.agent !== 'claude-code' || typeof e.id !== 'string') return false;
+  if (e.kind === 'tool') return CLAUDE_TOOL_ID_RE.test(e.id);
+  if (e.kind === 'user') return UUID_RE.test(e.id);
+  if (e.kind === 'usage' || e.kind === 'reply' || e.kind === 'limit') {
+    return CLAUDE_MSG_ID_RE.test(e.id) || UUID_RE.test(e.id);
+  }
+  return false;
+}
+
+function uniqueEvents(events, derived = []) {
+  const claudeAncestors = new Map();
+  const referencedAncestors = new Set();
+  for (const [child, ancestor] of derived) {
+    if (!child || !ancestor || child === ancestor) continue;
+    if (!claudeAncestors.has(child)) claudeAncestors.set(child, new Set());
+    claudeAncestors.get(child).add(ancestor);
+    referencedAncestors.add(ancestor);
+  }
+  const depthMemo = new Map();
+  const sessionDepth = (id, visiting = new Set()) => {
+    if (depthMemo.has(id)) return depthMemo.get(id);
+    const parents = claudeAncestors.get(id);
+    if (!parents?.size || visiting.has(id)) return 0;
+    visiting.add(id);
+    let d = 0, hitCycle = false;
+    for (const p of parents) {
+      if (visiting.has(p)) { hitCycle = true; continue; }
+      d = Math.max(d, 1 + sessionDepth(p, visiting));
+    }
+    visiting.delete(id);
+    if (!hitCycle) depthMemo.set(id, d);
+    return d;
+  };
+  const claudeSessionMaxAt = new Map();
   for (const e of events) {
-    const key = JSON.stringify([e.agent,e.session,e.kind,e.id]);
+    if (e.agent === 'claude-code' && !e.history) {
+      const prev = claudeSessionMaxAt.get(e.session);
+      if (prev === undefined || e.at > prev) claudeSessionMaxAt.set(e.session, e.at);
+    }
+  }
+  const compareClaudeSession = (a, b, aFallback, bFallback) => {
+    const da = sessionDepth(a), db = sessionDepth(b);
+    if (da !== db) return da - db;
+    const pa = referencedAncestors.has(a) ? 0 : 1;
+    const pb = referencedAncestors.has(b) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ta = claudeSessionMaxAt.get(a) ?? aFallback;
+    const tb = claudeSessionMaxAt.get(b) ?? bFallback;
+    if (ta !== tb) return ta - tb;
+    return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+  };
+  const preferCandidate = (e, old) => {
+    if (old.history && !e.history) return true;
+    if (!old.history && e.history) return false;
+    if (e.kind === 'usage') {
+      if (e.value.total > old.value.total) return true;
+      if (e.value.total < old.value.total) return false;
+    }
+    if (e.session !== old.session) {
+      return compareClaudeSession(e.session, old.session, e.at, old.at) < 0;
+    }
+    return false;
+  };
+  const unique = new Map();
+  const claudeUserAliases = new Map();
+  for (const e of events) {
+    const globalClaude = isGlobalClaudeId(e);
+    const key = globalClaude
+      ? JSON.stringify([e.agent,'*',e.kind,e.id])
+      : JSON.stringify([e.agent,e.session,e.kind,e.id]);
+    if (globalClaude && e.kind === 'user' && !e.history) {
+      if (!claudeUserAliases.has(key)) claudeUserAliases.set(key,new Set());
+      claudeUserAliases.get(key).add(e.session);
+    }
     const old = unique.get(key);
-    if (!old || (e.kind==='usage' && e.value.total>old.value.total)) unique.set(key,e);
+    if (!old || preferCandidate(e,old)) unique.set(key,e);
   }
   const timeline = [...unique.values()].sort((a,b)=>a.at-b.at);
   // Match history mirrors one-to-one. A later repetition of the same prompt is a new turn.
   const transcripts = new Map();
-  const mirrorKey = e => fingerprint([e.agent,e.session,e.value]);
-  for (const e of timeline) if (e.agent==='claude-code' && e.kind==='user' && !e.history) {
-    const key = mirrorKey(e);
-    if (!transcripts.has(key)) transcripts.set(key,[]);
-    transcripts.get(key).push(e.at);
+  const mirrorKey = (agent,session,value) => fingerprint([agent,session,value]);
+  for (const [k,e] of unique) if (e.agent==='claude-code' && e.kind==='user' && !e.history) {
+    const aliasSessions = claudeUserAliases.get(k);
+    for (const s of aliasSessions ?? [e.session]) {
+      const key = mirrorKey(e.agent,s,e.value);
+      if (!transcripts.has(key)) transcripts.set(key,[]);
+      transcripts.get(key).push(e.at);
+    }
   }
+  for (const times of transcripts.values()) times.sort((a,b)=>a-b);
   return timeline.filter(e=>{
     if (!e.history) return true;
-    const times = transcripts.get(mirrorKey(e));
+    const times = transcripts.get(mirrorKey(e.agent,e.session,e.value));
     const i = times?.findIndex(at=>Math.abs(at-e.at)<=5000) ?? -1;
     if (i<0) return true;
     times.splice(i,1);
@@ -136,7 +215,7 @@ function streakStats(dateSet) {
 
 export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolvedOptions().timeZone,systemTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone,now=new Date()}={}) {
   const local = localClock(timezone);
-  const events = uniqueEvents(scan.events);
+  const events = uniqueEvents(scan.events, scan.derived);
   const owners = new Map(), sessionProjects = new Map(), autoPhysical = new Map();
   const key = (agent,session)=>JSON.stringify([agent,session]);
   for (const e of events) {

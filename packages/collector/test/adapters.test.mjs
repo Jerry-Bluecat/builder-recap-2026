@@ -693,3 +693,101 @@ test('自动化任务、子代理与 A2A 对话不计入用户发言与礼貌词
   assert.equal(r.automation.messages,2);
   assert.equal(r.automation.tokens,180);
 });
+
+test('Claude Code 跨会话 fork/克隆全局 ID 去重（顺序无关、含历史镜像与控制行）',async t=>{
+  const box=sandbox(t);
+  const t1='2026-06-12T10:00:00Z', t2='2026-06-12T10:05:00Z', t3='2026-06-12T10:10:00Z';
+  const u1='11111111-1111-4111-8111-111111111111';
+  const u2='22222222-2222-4222-8222-222222222222';
+  const u3='33333333-3333-4333-8333-333333333333';
+  const errId='44444444-4444-4444-8444-444444444444';
+  const m1='msg_01AlphaBetaGamma0001';
+  const m2='msg_01AlphaBetaGamma0002';
+  const m3='msg_01AlphaBetaGamma0003';
+  const tool1='toolu_01ToolCallOne00001';
+  const tool2='toolu_01ToolCallTwo00002';
+  const mkUser=(sid,uuid,text,ts)=>({type:'user',uuid,sessionId:sid,timestamp:ts,entrypoint:'claude-desktop',message:{role:'user',content:text}});
+  const mkAsst=(sid,mid,tid,tok,ts,text='好的')=>({type:'assistant',sessionId:sid,timestamp:ts,entrypoint:'claude-desktop',
+    message:{id:mid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text},...(tid?[{type:'tool_use',id:tid,name:'Read'}]:[])],usage:{input_tokens:tok,output_tokens:5}}});
+  const mkErr=(sid,ts)=>({type:'system',subtype:'api_error',sessionId:sid,uuid:errId,timestamp:ts,error:{status:429,message:'rate_limit_error'}});
+
+  // 文件名故意让 fork 与克隆排在原会话之前，验证结果完全顺序无关
+  const shared=(sid)=>[
+    {type:'mode',mode:'default',sessionId:sid},
+    {type:'tools-used',tools:['Read'],sessionId:sid},
+    {type:'relocated',relocatedCwd:'/tmp/demo',sessionId:sid},
+    mkUser(sid,u1,'先跑一遍回归测试',t1),
+    mkAsst(sid,m1,tool1,100,t1,'修好了'),
+    mkErr(sid,t1)
+  ];
+  // 原会话（后续还继续聊了 t3）
+  box.jsonl('.claude/projects/p/z-orig.jsonl',[
+    ...shared('z-orig'),
+    mkUser('z-orig',u3,'继续查一下边界条件',t3),
+    mkAsst('z-orig',m3,null,50,t3,'查完了')
+  ]);
+  // 活跃 fork（带 derived-from，复制前缀 + 新增 t2）
+  box.jsonl('.claude/projects/p/a-fork-active.jsonl',[
+    {type:'derived-from',v:1,sessionId:'a-fork-active',sessions:[{type:'claude_code_session',id:'z-orig',via:'fork'}]},
+    ...shared('a-fork-active'),
+    mkUser('a-fork-active',u2,'换个思路做个对比',t2),
+    mkAsst('a-fork-active',m2,tool2,80,t2,'对比好了')
+  ]);
+  // 废弃空 fork（带 derived-from，复制前缀后 0 新消息，尽管 maxAt < z-orig，仍不应拆出假会话）
+  box.jsonl('.claude/projects/p/a-fork-empty.jsonl',[
+    {type:'derived-from',v:1,sessionId:'a-fork-empty',sessions:[{type:'claude_code_session',id:'z-orig',via:'fork'}]},
+    ...shared('a-fork-empty')
+  ]);
+  // 无 derived-from 的完整克隆文件（与 z-orig 全部消息相同）
+  box.jsonl('.claude/projects/p/a-clone.jsonl',[
+    ...shared('a-clone'),
+    mkUser('a-clone',u3,'继续查一下边界条件',t3),
+    mkAsst('a-clone',m3,null,50,t3,'查完了')
+  ]);
+  // history.jsonl 里记录了 fork 会话上的同一条首轮提示（无 uuid）
+  box.jsonl('.claude/history.jsonl',[
+    {sessionId:'a-fork-active',timestamp:Date.parse(t1)+200,display:'先跑一遍回归测试'}
+  ]);
+
+  const {report:r}=await box.report('UTC');
+  assert.equal(r.observed_tokens,(100+5)+(80+5)+(50+5));
+  assert.equal(r.tool_usage.total_calls,2);
+  assert.equal(r.chat_style.message_count,3);
+  assert.equal(r.assistant_chars,10);
+  assert.equal(r.rate_limit_hits,1);
+  assert.equal(r.total_sessions,2);
+});
+
+test('跨引擎交接剥离、JSON 载荷、CLI 探针与中文工单过滤（保留算力且不误伤真人）',async t=>{
+  const box=sandbox(t), frame=o=>zstdCompressSync(Buffer.from(box.lines([o])));
+  const agBase='.gemini/antigravity-cli/brain/';
+  // 1. 跨引擎交接包装 -> 剥离前半段，仅保留真人末段消息
+  box.jsonl(agBase+'handoff-1/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:0,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>[Session handoff · internal context]\nEarlier engine summary.\n\n== End of handoff note; the user\'s new message follows ==\n\n帮我看一下这个报错</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>[Session handoff · internal context]\nContext only without user suffix.</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'好的',input_tokens:30,output_tokens:10}}
+  ]);
+  // 2. 纯 JSON 程序化载荷 + 无头 /plan 只读派单 + 普通真人“请独立出一份方案看看”（不误伤）
+  box.jsonl(agBase+'cli-a2a/.system_generated/logs/transcript.jsonl',[
+    {timestamp:stamp,step_index:0,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>{"context":{"config":{"mode":"audit","items":["a","b"]}}}</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>/plan 请独立出一份架构方案（只出方案，不写代码）</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:2,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>先读 work/demo/common.md，全部照做。再读本单。</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>请独立出一份方案看看</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:4,step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'行',input_tokens:40,output_tokens:10}}
+  ]);
+  // 3. DSH CLI 前端工单 + 连通性探针 + 真人提问（保留全部 token，仅真人提问计入 chat_style）
+  box.write('.dsh/sessions/p/s1/session.v4.jsonl.zstd',Buffer.concat([
+    frame({type:'session',id:'dsh-a2a',cwd:'/tmp/demo'}),
+    frame({type:'user/message',seq:1,time:stamp,data:{content:[{type:'text',text:'# 前端单：修复按钮置灰问题\n你负责前端，不修改后端。'}],source:{kind:'user'}}}),
+    frame({type:'user/message',seq:2,time:stamp,data:{content:[{type:'text',text:'Only reply LOGIN_OK. Do not call tools or read or modify files.'}],source:{kind:'user'}}}),
+    frame({type:'user/message',seq:3,time:stamp,data:{content:[{type:'text',text:'只回复 CLI_PING_OK。不要使用工具。'}],source:{kind:'user'}}}),
+    frame({type:'user/message',seq:4,time:stamp,data:{content:[{type:'text',text:'今天可以上线了吗'}],source:{kind:'user'}}}),
+    frame({type:'assistant/message',seq:5,time:stamp,data:{usage:{inputTokens:20,outputTokens:10},message:{source:{model:'deepseek-flash'},content:[{type:'text',text:'可以'}]}}})
+  ]));
+
+  const {report:r,diagnostics:d}=await box.report('UTC');
+  assert.equal(r.chat_style.message_count,3); // 帮我看一下这个报错 + 请独立出一份方案看看 + 今天可以上线了吗
+  assert.equal(r.observed_tokens,40+50+30);
+  assert.equal(d.filtered_user_messages.shell_or_meta,1);
+  assert.equal(d.filtered_user_messages.a2a_or_automation,6);
+});
