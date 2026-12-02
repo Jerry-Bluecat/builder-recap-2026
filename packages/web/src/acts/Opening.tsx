@@ -10,9 +10,9 @@ const dayIndex = (iso: string) => {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
 };
 
-export function Opening({ r, name }: { r: Report; name: string }) {
+export function Opening({ r, name, hideAutomation = false }: { r: Report; name: string; hideAutomation?: boolean }) {
   const [ref, run] = useInView<HTMLDivElement>(0.3);
-  const auto = r.automation;
+  const auto = hideAutomation ? undefined : r.automation;
   const hasAuto = !!auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0;
   const showHumanDays = hasAuto && auto.human_active_days < r.active_days;
   const showHumanStreak = hasAuto && auto.human_longest_streak_days < r.longest_streak_days;

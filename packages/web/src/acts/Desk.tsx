@@ -4,11 +4,14 @@ import { REPO_URL, StarIcon } from '../components/Repo';
 import { Modal, useToast } from '../components/ui';
 import { deleteReport, patchReport, tokens } from '../lib/api';
 import { isLowSample, validateReport } from '../lib/data';
-import { copyText } from '../lib/draft';
+import { buildTextSummary, copyText, DEFAULT_PREFS, resolvePrefs } from '../lib/draft';
+import { pct, usd } from '../lib/format';
+import { detectNaEasterEgg } from '../lib/heat';
 import { DAYS, hh, slotLabel, VISIBILITY } from '../lib/labels';
+import { selectMemeAlerts } from '../lib/memes';
 import { renderLong, toBlob } from '../lib/poster';
 import { siteBase } from '../lib/router';
-import type { Draft, PersonaDetail, Report, SharedView, Visibility } from '../lib/types';
+import type { Draft, PersonaDetail, PrivacyPrefs, Report, SharedView, Visibility } from '../lib/types';
 
 const len = (s: string) => [...s].length;
 type Mode = { kind: 'local' } | { kind: 'manage'; id: string; token: string; onSaved: (v: SharedView) => void; onDeleted: () => void };
@@ -17,20 +20,98 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
   draft: Draft; setDraft: (d: Draft) => void; original: Report; detail: PersonaDetail; mode: Mode;
 }) {
   const r = draft.report;
+  const prefs = resolvePrefs(draft.prefs);
   const errors = useMemo(() => check(draft), [draft]);
   const ok = Object.keys(errors).length === 0;
-  const upd = (fn: (r: Report) => void) => { const next = structuredClone(draft); fn(next.report); setDraft(next); };
+
+  const upd = (fn: (r: Report) => void) => {
+    const next = structuredClone(draft);
+    fn(next.report);
+    setDraft(next);
+  };
+  const updPrefs = (patch: Partial<PrivacyPrefs>) => {
+    setDraft({ ...draft, prefs: { ...resolvePrefs(draft.prefs), ...patch } });
+  };
+
+  const hasEgg = !!detectNaEasterEgg(original);
+  const hasAuto = !!original.automation && (original.automation.auto_only_sessions + original.automation.mixed_sessions) > 0;
+  const visibleProjects = r.top_project_name === null ? 0 : Math.max(1, r.top_projects?.length ?? 1);
+  const visibleBubbles = r.chat_style.bubbles?.length ?? 0;
+  const visibleQuotes = r.heatmap_stories.filter(s => !!s.quote).length;
+
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [storiesOpen, setStoriesOpen] = useState(false);
+  useEffect(() => { if (errors.summary) setSummaryOpen(true); }, [errors.summary]);
+  useEffect(() => { if (errors.stories) setStoriesOpen(true); }, [errors.stories]);
+
+  const strictMask = () => {
+    const next = structuredClone(draft);
+    next.report.top_project_name = null;
+    delete next.report.top_projects;
+    delete next.report.chat_style.bubbles;
+    next.report.heatmap_stories.forEach(s => delete s.quote);
+    next.prefs = { ...resolvePrefs(next.prefs), hideUsd: true, hideEasterEgg: hasEgg, hideAutomation: hasAuto };
+    setDraft(next);
+  };
+
+  const safeShareMask = () => {
+    const next = structuredClone(draft);
+    next.report.top_project_name = null;
+    delete next.report.top_projects;
+    next.prefs = { ...resolvePrefs(next.prefs), hideUsd: true, hideEasterEgg: hasEgg };
+    setDraft(next);
+  };
+
+  const resetAll = () => {
+    setDraft({ ...draft, report: structuredClone(original), prefs: { ...DEFAULT_PREFS } });
+  };
 
   return (
-    <Act n={8} title={<>隐私台 · <span className="mark">打完码直接出图</span></>} kicker={mode.kind === 'local' ? '全程只在你的浏览器里运行，零上传。改好打完码，直接导出长图 PNG 带走。' : '你是这份报告的主人。改完点保存，在线分享页会同步更新。'} className="desk-act">
+    <Act
+      n={8}
+      title={<>隐私台 · <span className="mark">打完码直接出图</span></>}
+      kicker={mode.kind === 'local'
+        ? '全程本机浏览器运行，零上传。打好码、选好出图项，直接带走长图 PNG。'
+        : '你是这份报告的主人。改完点保存，在线分享页会同步更新。'}
+      className="desk-act"
+    >
       <div className="desk">
         <div className="desk-form rv" style={I(1)}>
+          {/* Live privacy audit strip */}
+          <div className="desk-audit" role="status" aria-label="当前隐私状态">
+            <span className="da-title mono">隐私体检</span>
+            <div className="da-pills mono">
+              <span className={'da-pill' + (visibleProjects === 0 ? ' safe' : ' warn')}>
+                项目 {visibleProjects === 0 ? '已全隐藏' : `露出 ${visibleProjects} 个`}
+              </span>
+              <span className={'da-pill' + (visibleBubbles === 0 ? ' safe' : '')}>
+                口头禅 {visibleBubbles === 0 ? '已清空' : `${visibleBubbles} 句`}
+              </span>
+              {r.heatmap_stories.length > 0 && (
+                <span className={'da-pill' + (visibleQuotes === 0 ? ' safe' : '')}>
+                  原声 {visibleQuotes === 0 ? '已隐藏' : `${visibleQuotes} 条`}
+                </span>
+              )}
+              <span className={'da-pill' + (prefs.hideUsd ? ' safe' : ' warn')}>
+                账单 {prefs.hideUsd ? '已打码' : usd(r.estimated_usd)}
+              </span>
+              {hasEgg && (
+                <span className={'da-pill' + (prefs.hideEasterEgg ? ' safe' : ' warn')}>
+                  时区彩蛋 {prefs.hideEasterEgg ? '已隐藏' : '已显示'}
+                </span>
+              )}
+              {hasAuto && (
+                <span className={'da-pill' + (prefs.hideAutomation ? ' safe' : '')}>
+                  后台细节 {prefs.hideAutomation ? '已隐藏' : '已显示'}
+                </span>
+              )}
+            </div>
+          </div>
+
           <div className="desk-quick">
-            <button className="btn ghost sm" onClick={() => upd(x => {
-              x.top_project_name = null; delete x.top_projects; delete x.chat_style.bubbles;
-              x.heatmap_stories.forEach(s => delete s.quote);
-            })}>🙈 一键最严打码</button>
-            <button className="btn ghost sm" onClick={() => setDraft({ ...draft, report: structuredClone(original) })}>↺ 恢复原样</button>
+            <button className="btn ghost sm" onClick={safeShareMask}>🛡️ 仅藏敏感（留语录）</button>
+            <button className="btn ghost sm" onClick={strictMask}>🙈 最严全打码</button>
+            <button className="btn ghost sm" onClick={resetAll}>↺ 恢复原样</button>
           </div>
 
           <Field label="展示昵称" hint="只印在病历单抬头，最多 64 字。不填就是「匿名 Builder」" err={errors.name}>
@@ -39,7 +120,40 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
 
           <Project draft={draft} original={original} upd={upd} err={errors.project} />
 
-          <Field label={`年度口头禅 · ${r.chat_style.bubbles?.length ?? 0}/5`} hint="会出现在弹幕和长图里。建议 4–22 字，删掉任何能认出你或公司的内容" err={errors.bubbles}>
+          {/* Privacy & display switches for new v1.1.0 content */}
+          <Field
+            label="敏感项开关"
+            hint={mode.kind === 'manage'
+              ? '以下开关仅作用于本机页面预览、导出长图与文字战报，不会改动在线分享页数据'
+              : '实时同步影响整页预览、导出长图和文字战报'}
+          >
+            <div className="priv-grid">
+              <ToggleCard
+                checked={prefs.hideUsd}
+                onChange={v => updPrefs({ hideUsd: v })}
+                title="隐藏等值账单（$）"
+                desc={`遮住 ${usd(r.estimated_usd)} 标价，保留 Token 与旗舰占比`}
+              />
+              {hasEgg && (
+                <ToggleCard
+                  checked={prefs.hideEasterEgg}
+                  onChange={v => updPrefs({ hideEasterEgg: v })}
+                  title="隐藏时区抓包彩蛋"
+                  desc="不暴露本机系统时区与报告时区差异"
+                />
+              )}
+              {hasAuto && (
+                <ToggleCard
+                  checked={prefs.hideAutomation}
+                  onChange={v => updPrefs({ hideAutomation: v })}
+                  title="隐藏后台自动化与门禁"
+                  desc="收起后台场次分账、替身鉴定与门禁统计"
+                />
+              )}
+            </div>
+          </Field>
+
+          <Field label={`年度口头禅 · ${visibleBubbles}/5`} hint="会出现在弹幕和长图里。建议 4–22 字，删掉任何能认出你或公司的内容" err={errors.bubbles}>
             <div className="bubbles-edit">
               {(r.chat_style.bubbles ?? []).map((b, i) => (
                 <div key={i} className="be-row">
@@ -51,52 +165,108 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
                   })}>×</button>
                 </div>
               ))}
-              {(r.chat_style.bubbles?.length ?? 0) < 5 && (
+              {visibleBubbles < 5 && (
                 <button className="add" onClick={() => upd(x => { x.chat_style.bubbles = [...(x.chat_style.bubbles ?? []), '']; })}>+ 加一句</button>
               )}
             </div>
           </Field>
 
-          <Field label="老搭子评语" hint="10–220 字，清空就不展示" err={errors.summary}>
-            <div className="ta">
-              <textarea aria-label="老搭子评语" rows={3} maxLength={220} value={r.chat_style.summary ?? ''} placeholder="（已清空，不展示）"
-                onChange={e => upd(x => { if (e.target.value) x.chat_style.summary = e.target.value; else delete x.chat_style.summary; })} />
-              <span className="cnt mono">{len(r.chat_style.summary ?? '')}/220</span>
-            </div>
-          </Field>
+          {/* Collapsible summary editor */}
+          <div className={'field field-fold' + (errors.summary ? ' bad' : '')}>
+            <button type="button" className="fold-head" aria-expanded={summaryOpen} onClick={() => setSummaryOpen(v => !v)}>
+              <span className="field-l">老搭子评语</span>
+              <span className="fold-meta mono">
+                {r.chat_style.summary ? `${len(r.chat_style.summary)} 字` : '已清空'} · {summaryOpen ? '收起 ▴' : '展开编辑 ▾'}
+              </span>
+            </button>
+            {!summaryOpen && r.chat_style.summary && (
+              <p className="fold-preview">{r.chat_style.summary}</p>
+            )}
+            {summaryOpen && (
+              <>
+                <div className="ta">
+                  <textarea aria-label="老搭子评语" rows={3} maxLength={220} value={r.chat_style.summary ?? ''} placeholder="（已清空，不展示）"
+                    onChange={e => upd(x => { if (e.target.value) x.chat_style.summary = e.target.value; else delete x.chat_style.summary; })} />
+                  <span className="cnt mono">{len(r.chat_style.summary ?? '')}/220</span>
+                </div>
+                <span className="field-h" role={errors.summary ? 'alert' : undefined}>{errors.summary ?? '10–220 字，清空就不展示'}</span>
+              </>
+            )}
+          </div>
 
+          {/* Collapsible heatmap stories editor */}
           {r.heatmap_stories.length > 0 && (
-            <Field label="热力图原声" hint="原声 2–64 字，可以删；批注 4–120 字，必须留" err={errors.stories}>
-              <div className="stories-edit">
-                {r.heatmap_stories.map((s, i) => {
-                  const l = slotLabel(s.slot_type, s.day);
-                  return (
-                    <div key={s.slot_type} className="se">
-                      <span className="se-h">{l.emoji} {l.label} <span className="mono mute">{DAYS[s.day]} {hh(s.hour)}</span></span>
-                      <div className="se-row">
-                        <span className="se-k">原声</span>
-                        <input value={s.quote ?? ''} maxLength={64} placeholder="（不展示原声）"
-                          onChange={e => upd(x => { if (e.target.value) x.heatmap_stories[i].quote = e.target.value; else delete x.heatmap_stories[i].quote; })} />
-                        {s.quote !== undefined && <button className="x" aria-label="删除原声" onClick={() => upd(x => { delete x.heatmap_stories[i].quote; })}>×</button>}
-                      </div>
-                      <div className="se-row">
-                        <span className="se-k red">批注</span>
-                        <input value={s.caption} maxLength={120} onChange={e => upd(x => { x.heatmap_stories[i].caption = e.target.value; })} />
-                      </div>
-                    </div>
-                  );
-                })}
+            <div className={'field field-fold' + (errors.stories ? ' bad' : '')}>
+              <div className="fold-bar">
+                <button type="button" className="fold-head" aria-expanded={storiesOpen} onClick={() => setStoriesOpen(v => !v)}>
+                  <span className="field-l">热力图原声与批注</span>
+                  <span className="fold-meta mono">
+                    {visibleQuotes > 0 ? `露出 ${visibleQuotes} 条原声` : '原声已全隐藏'} · {storiesOpen ? '收起 ▴' : '展开编辑 ▾'}
+                  </span>
+                </button>
+                {visibleQuotes > 0 && (
+                  <button
+                    type="button"
+                    className="fold-act mono"
+                    onClick={() => upd(x => { x.heatmap_stories.forEach(s => delete s.quote); })}
+                  >
+                    清空原声
+                  </button>
+                )}
               </div>
-            </Field>
+              {storiesOpen && (
+                <>
+                  <div className="stories-edit">
+                    {r.heatmap_stories.map((s, i) => {
+                      const l = slotLabel(s.slot_type, s.day);
+                      return (
+                        <div key={s.slot_type} className="se">
+                          <span className="se-h">{l.emoji} {l.label} <span className="mono mute">{DAYS[s.day]} {hh(s.hour)}</span></span>
+                          <div className="se-row">
+                            <span className="se-k">原声</span>
+                            <input value={s.quote ?? ''} maxLength={64} placeholder="（不展示原声）"
+                              onChange={e => upd(x => { if (e.target.value) x.heatmap_stories[i].quote = e.target.value; else delete x.heatmap_stories[i].quote; })} />
+                            {s.quote !== undefined && <button className="x" aria-label="删除原声" onClick={() => upd(x => { delete x.heatmap_stories[i].quote; })}>×</button>}
+                          </div>
+                          <div className="se-row">
+                            <span className="se-k red">批注</span>
+                            <input value={s.caption} maxLength={120} onChange={e => upd(x => { x.heatmap_stories[i].caption = e.target.value; })} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <span className="field-h" role={errors.stories ? 'alert' : undefined}>{errors.stories ?? '原声 2–64 字，可以删；批注 4–120 字，必须留'}</span>
+                </>
+              )}
+            </div>
           )}
         </div>
 
         <div className="desk-side rv" style={I(2)}>
-          <Exporter draft={draft} detail={detail} ok={ok} />
+          <Exporter draft={draft} detail={detail} ok={ok} prefs={prefs} updPrefs={updPrefs} />
           {mode.kind === 'manage' && <ManagePanel draft={draft} setDraft={setDraft} ok={ok} mode={mode} />}
         </div>
       </div>
     </Act>
+  );
+}
+
+function ToggleCard({ checked, onChange, title, desc }: { checked: boolean; onChange: (v: boolean) => void; title: string; desc: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className={'priv-tog' + (checked ? ' on' : '')}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="pt-head">
+        <b>{title}</b>
+        <i className="pt-sw" aria-hidden />
+      </span>
+      <span className="pt-desc">{desc}</span>
+    </button>
   );
 }
 
@@ -105,6 +275,7 @@ function check(d: Draft) {
   const r = d.report;
   if (len(d.display_name) > 64) e.name = '昵称最长 64 字';
   if (r.top_project_name !== null && (len(r.top_project_name) > 40 || !r.top_project_name.trim())) e.project = '项目名 1–40 字，或者直接隐藏';
+  if (!e.project && r.top_projects?.some(p => len(p.name) > 40 || !p.name.trim())) e.project = '副项目名需为 1–40 字，不想显示直接点 × 隐藏';
   const b = r.chat_style.bubbles;
   if (b && b.some(x => len(x) < 2 || len(x) > 48)) e.bubbles = '每句 2–48 字，空的那句删掉就行';
   const s = r.chat_style.summary;
@@ -129,36 +300,95 @@ function Project({ draft, original, upd, err }: { draft: Draft; original: Report
   const cur = draft.report.top_project_name, orig = original.top_project_name;
   const mode = cur === null ? 'hide' : cur === orig ? 'orig' : 'custom';
   const [custom, setCustom] = useState(mode === 'custom' ? cur! : '某个不能说的项目');
-  const applyAlias = (x: Report, alias: string) => {
-    x.top_project_name = alias;
-    if (original.top_projects?.length && [...alias].length >= 1) x.top_projects = [{ ...original.top_projects[0], name: alias }];
-    else delete x.top_projects;
+  const origSubs = (original.top_projects ?? []).slice(1, 5);
+  const curSubs = cur === null ? [] : (draft.report.top_projects ?? []).slice(1, 5);
+
+  const applyPrimary = (x: Report, name: string) => {
+    x.top_project_name = name;
+    if (original.top_projects?.length) {
+      const existingSubs = (x.top_projects ?? []).slice(1);
+      x.top_projects = [{ ...original.top_projects[0], name }, ...existingSubs];
+    } else {
+      delete x.top_projects;
+    }
   };
+
   return (
-    <Field label="主战项目名" hint="真名可能暴露公司或客户。可以隐藏，或者换个代号" err={err}>
+    <Field label="项目名打码" hint="主战项目与 Top 2–5 副项目都可能暴露公司或客户，可分别改代号或隐藏" err={err}>
       <div className="seg">
         {orig !== null && <button className={mode === 'orig' ? 'on' : ''} onClick={() => upd(x => {
           x.top_project_name = orig;
           if (original.top_projects) x.top_projects = structuredClone(original.top_projects);
           else delete x.top_projects;
         })}>用原名</button>}
-        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => applyAlias(x, custom || '某个不能说的项目'))}>换个代号</button>
-        <button className={mode === 'hide' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = null; delete x.top_projects; })}>隐藏</button>
+        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => applyPrimary(x, custom || '某个不能说的项目'))}>换代号</button>
+        <button className={mode === 'hide' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = null; delete x.top_projects; })}>隐藏全部</button>
       </div>
-      {mode === 'custom' && <input value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => applyAlias(x, e.target.value)); }} />}
+      {mode === 'custom' && <input aria-label="主战项目代号" value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => applyPrimary(x, e.target.value)); }} />}
       {mode === 'orig' && <span className="field-v serif">{orig}</span>}
-      {mode === 'hide' && <span className="field-v"><span className="redact-bar">██████</span> 已打码</span>}
+      {mode === 'hide' && <span className="field-v"><span className="redact-bar">██████</span> 已全部打码</span>}
+
+      {mode !== 'hide' && origSubs.length > 0 && (
+        <div className="subproj-box">
+          <div className="subproj-head">
+            <span className="mono">Top 2–{1 + origSubs.length} 副项目（{curSubs.length ? `露出 ${curSubs.length} 个` : '已全部隐藏'}）</span>
+            {curSubs.length > 0 ? (
+              <button type="button" className="fold-act mono" onClick={() => upd(x => {
+                if (x.top_projects?.length) x.top_projects = [x.top_projects[0]];
+              })}>隐藏全部副项目</button>
+            ) : (
+              <button type="button" className="fold-act mono" onClick={() => upd(x => {
+                if (original.top_projects?.length) {
+                  x.top_projects = [{ ...original.top_projects[0], name: x.top_project_name ?? original.top_projects[0].name }, ...structuredClone(origSubs)];
+                }
+              })}>恢复副项目</button>
+            )}
+          </div>
+          {curSubs.length > 0 && (
+            <div className="subproj-list">
+              {curSubs.map((p, idx) => (
+                <div key={idx} className="be-row">
+                  <span className="sp-rank mono">#{idx + 2}</span>
+                  <input
+                    aria-label={`副项目 #${idx + 2}`}
+                    value={p.name}
+                    maxLength={40}
+                    onChange={e => upd(x => { if (x.top_projects?.[idx + 1]) x.top_projects[idx + 1].name = e.target.value; })}
+                  />
+                  <span className="sp-share mono">{pct(p.share)}</span>
+                  <button className="x" aria-label={`隐藏副项目 #${idx + 2}`} onClick={() => upd(x => {
+                    if (x.top_projects) x.top_projects.splice(idx + 1, 1);
+                  })}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </Field>
   );
 }
 
-/* ---------- poster preview + PNG ---------- */
-function Exporter({ draft, detail, ok }: { draft: Draft; detail: PersonaDetail; ok: boolean }) {
+/* ---------- poster preview + PNG + text/JSON takeaway ---------- */
+function Exporter({ draft, detail, ok, prefs, updPrefs }: {
+  draft: Draft; detail: PersonaDetail; ok: boolean; prefs: PrivacyPrefs; updPrefs: (p: Partial<PrivacyPrefs>) => void;
+}) {
   const toast = useToast();
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [full, setFull] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
+  const r = draft.report;
+
+  const canCamps = (r.model_insights?.camps.length ?? 0) >= 2;
+  const canAuto = !prefs.hideAutomation && !!r.automation && (r.automation.auto_only_sessions + r.automation.mixed_sessions) > 0;
+  const canMemes = selectMemeAlerts(r, { hideAutomation: prefs.hideAutomation }).length > 0;
+
+  const setPosterMode = (posterMode: 'compact' | 'full') => {
+    updPrefs(posterMode === 'full'
+      ? { posterMode: 'full', posterCamps: true, posterAuto: true, posterMemes: true }
+      : { posterMode: 'compact', posterCamps: false, posterAuto: false, posterMemes: true });
+  };
 
   useEffect(() => {
     if (!ok) return;
@@ -171,12 +401,12 @@ function Exporter({ draft, detail, ok }: { draft: Draft; detail: PersonaDetail; 
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = u; setUrl(u);
       } catch { /* preview is best-effort */ }
-    }, 350);
+    }, 320);
     return () => { dead = true; clearTimeout(t); };
   }, [draft, detail, ok]);
   useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); }, []);
 
-  async function save() {
+  async function savePng() {
     setBusy(true);
     try {
       const c = await renderLong(draft, detail);
@@ -190,14 +420,70 @@ function Exporter({ draft, detail, ok }: { draft: Draft; detail: PersonaDetail; 
     finally { setBusy(false); }
   }
 
+  async function copySummary() {
+    const text = buildTextSummary(draft, detail);
+    toast((await copyText(text)) ? '脱敏文字战报已复制' : '复制失败，请检查剪贴板权限', false);
+  }
+
+  function downloadRedactedJson() {
+    try {
+      const clean = validateReport(structuredClone(draft.report));
+      const blob = new Blob([JSON.stringify(clean, null, 2) + '\n'], { type: 'application/json' });
+      const u = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${clean.year}-redacted.json` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 3000);
+      toast('打码后 JSON 已下载，下次可直接拖回首页');
+    } catch {
+      toast('请先修好左侧标红字段', true);
+    }
+  }
+
   return (
     <div className="exporter">
-      <div className="exp-head"><b className="serif">年度病历长图</b><span className="mono mute">一图含全套</span></div>
+      <div className="exp-head">
+        <b className="serif">年度病历长图</b>
+        <div className="seg seg-sm" role="group" aria-label="长图版式">
+          <button type="button" className={prefs.posterMode === 'full' ? 'on' : ''} onClick={() => setPosterMode('full')}>完整版</button>
+          <button type="button" className={prefs.posterMode === 'compact' ? 'on' : ''} onClick={() => setPosterMode('compact')}>精简版</button>
+        </div>
+      </div>
+
+      {(canCamps || canAuto || canMemes) && (
+        <div className="exp-chips" role="group" aria-label="长图模块开关">
+          {canCamps && (
+            <button type="button" aria-pressed={prefs.posterCamps} className={'exp-chip mono' + (prefs.posterCamps ? ' on' : '')}
+              onClick={() => updPrefs({ posterCamps: !prefs.posterCamps })}>
+              {prefs.posterCamps ? '✓ ' : '+ '}模型分工
+            </button>
+          )}
+          {canAuto && (
+            <button type="button" aria-pressed={prefs.posterAuto} className={'exp-chip mono' + (prefs.posterAuto ? ' on' : '')}
+              onClick={() => updPrefs({ posterAuto: !prefs.posterAuto })}>
+              {prefs.posterAuto ? '✓ ' : '+ '}后台门禁
+            </button>
+          )}
+          {canMemes && (
+            <button type="button" aria-pressed={prefs.posterMemes} className={'exp-chip mono' + (prefs.posterMemes ? ' on' : '')}
+              onClick={() => updPrefs({ posterMemes: !prefs.posterMemes })}>
+              {prefs.posterMemes ? '✓ ' : '+ '}名场面
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="poster-frame">
         {url ? <img src={url} alt="病历长图预览" /> : <span className="mute">正在排版…</span>}
         {!ok && <div className="poster-block">先把左边标红的地方改好</div>}
       </div>
-      <button className="btn lime" disabled={!ok || busy} onClick={save}>{busy ? '正在出图…' : '导出病历长图 PNG（零上传）'}</button>
+
+      <button className="btn lime" disabled={!ok || busy} onClick={savePng}>{busy ? '正在出图…' : '导出病历长图 PNG（零上传）'}</button>
+
+      <div className="exp-sub-acts">
+        <button type="button" className="btn ghost sm" disabled={!ok} onClick={copySummary}>复制文字战报</button>
+        <button type="button" className="btn ghost sm" disabled={!ok} onClick={downloadRedactedJson}>下载打码 JSON</button>
+      </div>
+
       <p className="exp-star">
         觉得好玩？欢迎去{' '}
         <a href={REPO_URL} target="_blank" rel="noopener noreferrer">

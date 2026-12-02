@@ -67,21 +67,21 @@ function ModelMemeAlert({ camp, text, compact }: { camp: ModelCampId; text?: str
   );
 }
 
-function campDynamicAlert(c: ModelCampInsight, msgShare: number): string {
+function campDynamicAlert(c: ModelCampInsight, msgShare: number, hideAutomation = false): string {
   const meta = MODEL_ARCHETYPE[c.camp];
   if (c.camp === 'claude') {
     if (c.swear_count >= 1) return `frustration_regex 命中 · 挨骂 ${int(c.swear_count)} 处`;
     if (c.human_messages >= 10 && c.polite_count / c.human_messages >= 0.15) return `“You're right to be angry.” · 礼貌率 ${pct(c.polite_count / c.human_messages)}`;
     if (msgShare - c.token_share >= 0.08 && c.human_messages >= 15) return `贵脑子主控 · ${pct(c.token_share)} 算力接 ${pct(msgShare)} 真人对话`;
   }
-  if (c.camp === 'codex' && c.auto_token_share >= 0.4) return `后台算力引擎 · ${pct(c.auto_token_share)} 算力在后台跑`;
+  if (!hideAutomation && c.camp === 'codex' && c.auto_token_share >= 0.4) return `后台算力引擎 · ${pct(c.auto_token_share)} 算力在后台跑`;
   if (c.camp === 'gemini' && c.swear_count >= 1) return `把「哈基米」逼急 · 挨骂 ${int(c.swear_count)} 处`;
-  if (c.camp === 'deepseek' && c.auto_token_share >= 0.2) return `廉价子代理引擎 · 后台占 ${pct(c.auto_token_share)}`;
+  if (!hideAutomation && c.camp === 'deepseek' && c.auto_token_share >= 0.2) return `廉价子代理引擎 · 后台占 ${pct(c.auto_token_share)}`;
   if (msgShare >= 0.45 && c.human_messages >= 15) return `高频主驾 · 承接全年 ${pct(msgShare)} 真人互动`;
   return meta.alert;
 }
 
-export function Arsenal({ r }: { r: Report }) {
+export function Arsenal({ r, hideAutomation = false }: { r: Report; hideAutomation?: boolean }) {
   const [ref, run] = useInView<HTMLDivElement>(0.25);
   const [showAll, setShowAll] = useState(false);
   const models = [...r.models].sort((a, b) => b.tokens - a.tokens || b.sessions - a.sessions);
@@ -92,7 +92,7 @@ export function Arsenal({ r }: { r: Report }) {
   const cold = rareModels[0] ?? null;
   const coldAlso = rareModels.slice(1, 3).filter(m => m.sessions <= Math.max(3, (cold?.sessions ?? 1) * 2));
   const insights = r.model_insights;
-  const memeAlerts = selectMemeAlerts(r);
+  const memeAlerts = selectMemeAlerts(r, { hideAutomation });
   const campMsgShare = (c?: ModelCampInsight) => (c && r.chat_style.message_count > 0 ? c.human_messages / r.chat_style.message_count : 0);
   const topCamp: ModelCampId | null = top ? (top.family === '其他模型' ? (insights?.camps[0]?.camp ?? 'other') : campOfFamily(top.family)) : null;
   const coldCamp: ModelCampId | null = cold ? campOfFamily(cold.family) : null;
@@ -239,7 +239,7 @@ export function Arsenal({ r }: { r: Report }) {
                 {insights.camps.map(c => {
                   const meta = MODEL_ARCHETYPE[c.camp];
                   const mShare = campMsgShare(c);
-                  const roleHint = c.auto_token_share >= 0.5
+                  const roleHint = !hideAutomation && c.auto_token_share >= 0.5
                     ? '后台算力苦力'
                     : (mShare - c.token_share >= 0.2 ? '高频互动主驾' : (c.token_share - mShare >= 0.25 && c.human_messages > 0 ? '重活高耗能主力' : null));
                   return (
@@ -252,14 +252,14 @@ export function Arsenal({ r }: { r: Report }) {
                         </span>
                         <span className="mono md-share">算力 {pct(c.token_share)}{r.chat_style.message_count > 0 && c.human_messages > 0 ? ` · 占全年互动 ${pct(mShare)}` : ''}</span>
                       </div>
-                      <ModelMemeAlert camp={c.camp} text={campDynamicAlert(c, mShare)} compact />
+                      <ModelMemeAlert camp={c.camp} text={campDynamicAlert(c, mShare, hideAutomation)} compact />
                       <div className="md-bars" aria-hidden>
                         <span className="md-b"><i style={{ width: run ? Math.max(3, c.token_share * 100) + '%' : 0, background: meta.color }} /></span>
                         {r.chat_style.message_count > 0 && c.human_messages > 0 && <span className="md-b sub"><i style={{ width: run ? Math.max(3, mShare * 100) + '%' : 0 }} /></span>}
                       </div>
                       <div className="md-pills mono">
                         {c.top_craft && <span className="md-pill hi">{CRAFT_TAG[c.top_craft]}</span>}
-                        {c.auto_token_share >= 0.2 && <span className="md-pill warn">后台占 {pct(c.auto_token_share)}</span>}
+                        {!hideAutomation && c.auto_token_share >= 0.2 && <span className="md-pill warn">后台占 {pct(c.auto_token_share)}</span>}
                         {c.human_messages > 0 && <span className="md-pill">真人 {int(c.human_messages)} 句</span>}
                         {c.swear_count > 0 && <span className="md-pill hot">挨骂 {int(c.swear_count)} 处</span>}
                         {topPolite && topPolite.c.camp === c.camp && insights.camps.length >= 2 && <span className="md-pill lime">展示阵营内礼貌率最高（{pct(topPolite.rate)}）</span>}

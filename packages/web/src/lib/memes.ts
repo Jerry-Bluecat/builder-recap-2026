@@ -25,10 +25,10 @@ const CN_CAMPS: ReadonlySet<ModelCampId> = new Set(['deepseek', 'kimi', 'qwen', 
  * Selects up to 2 data-driven 2026 meme alerts grounded strictly in the user's
  * real report metrics (never fabricating counts or leaking global stats onto a single camp).
  */
-export function selectMemeAlerts(r: Report): MemeAlertCard[] {
+export function selectMemeAlerts(r: Report, opts: { hideAutomation?: boolean } = {}): MemeAlertCard[] {
   const lowSample = isLowSample(r);
   const candidates: MemeAlertCard[] = [];
-  const auto = r.automation;
+  const auto = opts.hideAutomation ? undefined : r.automation;
   const insights = r.model_insights;
   const msgs = r.chat_style.message_count;
 

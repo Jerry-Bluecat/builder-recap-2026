@@ -1,19 +1,21 @@
 import { badgeSVG, badgeURL, emblemSVG, stickerURL, svgURL } from './emblem';
 import { catalog, isLowSample, personaOf } from './data';
+import { resolvePrefs } from './draft';
 import { certNo, cnText, int, pct, usd } from './format';
 import { detectNaEasterEgg, heatColor } from './heat';
-import { DAYS, hh, INTENT, modelDisplayName, PLAYSTYLE, slotLabel } from './labels';
-import { selectMemeAlerts } from './memes';
-import type { Draft, PersonaDetail } from './types';
+import { DAYS, hh, INTENT, MODEL_ARCHETYPE, modelDisplayName, PLAYSTYLE, slotLabel, STACK_PATTERN } from './labels';
+import { selectMemeAlerts, type MemeAlertCard } from './memes';
+import type { Draft, PersonaDetail, PrivacyPrefs } from './types';
 
 const C = {
   ink: '#0d0c0a', ink2: '#151310', ink3: '#1f1c17', ink4: '#2a261f', paper: '#f3ede2', paper2: '#cfc6b6', mute: '#8d8576',
-  line: 'rgba(243,237,226,.14)', red: '#ff4b2b', lime: '#d4ff3f', wx: '#95ec69', amber: '#ffb830',
+  line: 'rgba(243,237,226,.14)', red: '#ff4b2b', lime: '#d4ff3f', wx: '#95ec69', amber: '#ffb830', blue: '#8fd3ff',
 };
 const SERIF = '"Noto Serif SC", "Songti SC", "STSong", serif';
 const SANS = '"PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", system-ui, sans-serif';
 const MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
 const W = 1080, PAD = 64, INNER = W - PAD * 2;
+const sharePct = (x: number) => (x > 0 && x < 0.005 ? '<1%' : pct(x));
 
 type Ctx = CanvasRenderingContext2D;
 const f = (w: number, s: number, fam: string) => `${w} ${s}px ${fam}`;
@@ -30,7 +32,7 @@ async function ensureFonts(texts: string[]) {
 }
 
 function wrap(ctx: Ctx, text: string, max: number): string[] {
-  const tokens = text.match(/[A-Za-z0-9_.\-%$@/:]+|\s+|./gu) ?? [];
+  const tokens = text.match(/[A-Za-z0-9_.\-%$@/:<>]+|\s+|./gu) ?? [];
   const lines: string[] = []; let cur = '';
   for (const t of tokens) {
     const next = cur + t;
@@ -80,6 +82,17 @@ function fitText(ctx: Ctx, s: string, maxW: number, font: string): string {
     out += ch;
   }
   return out + '…';
+}
+/** Distribute a total pixel width across positive weights with a floor per item, summing cleanly to totalW. */
+function allocateWidths(weights: number[], totalW: number, gap: number, minW = 14): number[] {
+  const n = weights.length;
+  if (!n) return [];
+  const usable = Math.max(n * minW, totalW - gap * (n - 1));
+  const sum = weights.reduce((a, b) => a + b, 0) || 1;
+  const raw = weights.map(w => Math.max(minW, (w / sum) * usable));
+  const rawSum = raw.reduce((a, b) => a + b, 0);
+  const scale = usable / rawSum;
+  return raw.map(w => w * scale);
 }
 function header(ctx: Ctx, d: Draft, right: string) {
   const r = d.report;
@@ -143,7 +156,7 @@ async function drawEmblem(ctx: Ctx, code: string, motif: string, x: number, y: n
   ctx.restore();
 }
 
-function heatmapBlock(ctx: Ctx, d: Draft, y: number) {
+function heatmapBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number) {
   const r = d.report, grid = r.heatmap_7x24, max = Math.max(1, ...grid.flat());
   const lab = 58, gw = INNER - lab, cw = gw / 24, ch = 26;
   text(ctx, '7×24 赛博生物钟', PAD, y + 26, f(900, 30, SERIF), C.paper);
@@ -167,31 +180,33 @@ function heatmapBlock(ctx: Ctx, d: Draft, y: number) {
   if (s0) {
     const l = slotLabel(s0.slot_type, s0.day);
     text(ctx, `${l.emoji} ${l.label} · ${DAYS[s0.day]} ${hh(s0.hour)} · ${int(s0.count)} 条` + (s0.top_intent ? ` · 主攻${INTENT[s0.top_intent]}` : ''), PAD, y + 26, f(700, 21, SANS), C.lime);
-    y += 44;
+    y += 42;
     if (s0.quote) y += bubbleRight(ctx, s0.quote, W - PAD, y, 600, 24) + 16;
     text(ctx, '批注', PAD, y + 22, f(700, 17, SANS), C.red);
     y += para(ctx, s0.caption, PAD + 50, y + 24, INNER - 50, f(700, 24, SERIF), C.red, 34, 2) + 6;
   }
-  const egg = detectNaEasterEgg(r);
-  const auto = r.automation;
+  const egg = prefs.hideEasterEgg ? null : detectNaEasterEgg(r);
+  const auto = prefs.hideAutomation ? undefined : r.automation;
   const flipped = !!auto && auto.clock_flipped && r.chat_style.message_count >= 30 && auto.night_messages >= 5;
   if (flipped && auto) {
     y += 10;
-    rr(ctx, PAD, y, INNER, 60, 12);
+    rr(ctx, PAD, y, INNER, 58, 12);
     ctx.fillStyle = 'rgba(255,75,43,.12)'; ctx.fill();
     ctx.strokeStyle = 'rgba(255,75,43,.55)'; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, '替身熬夜', PAD + 20, y + 37, f(800, 18, SANS), C.red);
-    text(ctx, `凌晨亮灯 ${pct(auto.night_share)} 为后台自动化值班，摘掉后你其实是阳间作息`, PAD + 116, y + 38, f(700, 21, SERIF), C.lime);
-    y += 60;
+    text(ctx, '替身熬夜', PAD + 20, y + 36, f(800, 18, SANS), C.red);
+    const flFont = f(700, 21, SERIF);
+    text(ctx, fitText(ctx, `凌晨亮灯 ${pct(auto.night_share)} 为后台自动化值班，摘掉后你其实是阳间作息`, INNER - 134, flFont), PAD + 116, y + 37, flFont, C.lime);
+    y += 58;
   }
   if (egg) {
     y += 10;
-    rr(ctx, PAD, y, INNER, 60, 12);
+    rr(ctx, PAD, y, INNER, 58, 12);
     ctx.fillStyle = 'rgba(255,75,43,.12)'; ctx.fill();
     ctx.strokeStyle = 'rgba(255,75,43,.55)'; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, '抓包彩蛋', PAD + 20, y + 37, f(800, 18, SANS), C.red);
-    text(ctx, egg.message, PAD + 116, y + 38, f(700, 24, SERIF), C.lime);
-    y += 60;
+    text(ctx, '抓包彩蛋', PAD + 20, y + 36, f(800, 18, SANS), C.red);
+    const egFont = f(700, 23, SERIF);
+    text(ctx, fitText(ctx, egg.message, INNER - 134, egFont), PAD + 116, y + 37, egFont, C.lime);
+    y += 58;
   }
   return y;
 }
@@ -215,30 +230,35 @@ function compactAxes(ctx: Ctx, d: Draft, y: number) {
     y += 30;
   }
   const sum = a.craft_a + a.craft_f + a.craft_x || 1;
-  const parts: [string, number][] = [['A', a.craft_a / sum], ['F', a.craft_f / sum], ['X', a.craft_x / sum]];
+  const parts: [string, number][] = ([['A', a.craft_a / sum], ['F', a.craft_f / sum], ['X', a.craft_x / sum]] as [string, number][]).filter(([, v]) => v > 0);
   const win = d.report.builder_persona.primary_code[3];
+  const gap = 8;
+  const widths = allocateWidths(parts.map(([, v]) => v), INNER, gap, 64);
   let x = PAD;
-  for (const [k, v] of parts) {
-    const w = INNER * v;
-    rr(ctx, x, y, Math.max(24, w - 6), 44, 9); ctx.fillStyle = k === win ? C.red : C.ink3; ctx.fill();
-    const label = w > 140 ? `${ax.craft.poles[k].name} ${Math.round(v * 100)}%` : ax.craft.poles[k].name;
-    text(ctx, label, x + 14, y + 29, f(700, 18, SANS), k === win ? '#fff' : C.paper2);
-    x += w;
-  }
+  parts.forEach(([k, v], i) => {
+    const w = widths[i];
+    rr(ctx, x, y, w, 44, 9); ctx.fillStyle = k === win ? C.red : C.ink3; ctx.fill();
+    const label = w >= 145 ? `${ax.craft.poles[k].name} ${Math.round(v * 100)}%` : w >= 78 ? ax.craft.poles[k].name : `${Math.round(v * 100)}%`;
+    text(ctx, fitText(ctx, label, w - 16, f(700, 18, SANS)), x + w / 2, y + 29, f(700, 18, SANS), k === win ? '#fff' : C.paper2, 'center');
+    x += w + gap;
+  });
   return y + 44;
 }
 
-function statsGrid(ctx: Ctx, d: Draft, y: number) {
+function statsGrid(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number) {
   const r = d.report;
   const ratio = r.user_chars ? r.assistant_chars / r.user_chars : 0;
   const ratioTxt = !r.user_chars ? '—' : ratio < 2 ? `1:${ratio.toFixed(1)}` : `1:${int(Math.round(ratio))}`;
   const agentsOn = r.agents.filter(a => a.sessions > 0).length;
-  const auto = r.automation;
+  const auto = prefs.hideAutomation ? undefined : r.automation;
   const hasAuto = !!auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0;
   const displayDays = hasAuto && auto.human_active_days < r.active_days ? auto.human_active_days : r.active_days;
   const daysSub = hasAuto && auto.human_active_days < r.active_days
     ? `含后台 ${int(r.active_days)} 天 · 纯后台 ${pct(auto.session_share)}`
     : hasAuto ? `共 ${int(r.total_sessions)} 场 · 纯后台 ${pct(auto.session_share)}` : `共 ${int(r.total_sessions)} 场对话`;
+  const tokenSub = prefs.hideUsd
+    ? `旗舰细糠占比 ${pct(r.flagship_token_share)} · ${int(r.active_model_count)} 款模型`
+    : `估价 ${usd(r.estimated_usd)} · 细糠 ${pct(r.flagship_token_share)}`;
   const falseOps = r.vibe_notes?.operate_false_swears ?? 0;
   const swearSub = r.swear_count === 0
     ? (falseOps > 0 ? `零脏话 · 平反 ${int(falseOps)} 处「我操作」` : '全年零脏话')
@@ -247,13 +267,14 @@ function statsGrid(ctx: Ctx, d: Draft, y: number) {
 
   const items = [
     { k: hasAuto && auto.human_active_days < r.active_days ? '真人作战' : '并肩作战', v: int(displayDays), u: '天', sub: daysSub },
-    { k: '烧掉 Token', v: cnText(r.total_tokens), u: '', sub: `估价 ${usd(r.estimated_usd)} · 细糠 ${pct(r.flagship_token_share)}` },
+    { k: '烧掉 Token', v: cnText(r.total_tokens), u: '', sub: tokenSub },
     { k: '最长连续', v: int(r.longest_streak_days), u: '天', sub: `${agentsOn} 款 Agent 轮班` },
     { k: '嘴硬字数比', v: ratioTxt, u: '', sub: `你 ${cnText(r.user_chars)} / AI ${cnText(r.assistant_chars)}` },
     { k: '国粹输出', v: int(r.swear_count), u: '处', sub: swearSub, hot: r.swear_count > 0 },
     { k: '赛博功德', v: '+' + int(r.polite_count), u: '', sub: meritSub, lime: true },
   ];
   const gap = 14, cw = (INNER - gap * 2) / 3, ch = 128;
+  const subFont = f(500, 15, SANS);
   items.forEach((it, idx) => {
     const col = idx % 3, row = Math.floor(idx / 3);
     const x = PAD + col * (cw + gap), yy = y + row * (ch + gap);
@@ -263,28 +284,314 @@ function statsGrid(ctx: Ctx, d: Draft, y: number) {
     ctx.font = vFont; const vw = ctx.measureText(it.v).width;
     text(ctx, it.v, x + 22, yy + 84, vFont, it.hot ? C.red : it.lime ? C.lime : C.paper);
     if (it.u) text(ctx, it.u, x + 22 + vw + 6, yy + 84, f(700, 19, SANS), C.paper2);
-    text(ctx, it.sub, x + 22, yy + 112, f(500, 15, SANS), C.mute);
+    text(ctx, fitText(ctx, it.sub, cw - 44, subFont), x + 22, yy + 112, subFont, C.mute);
   });
   return y + ch * 2 + gap;
 }
 
+/** Adaptive Model Camp Division block: 2 camps = 1x2, 3 camps = 1x3, 4 camps = 2x2 (zero orphan empty cell). */
+function campDivisionBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): number {
+  const insights = d.report.model_insights;
+  if (!prefs.posterCamps || !insights || insights.camps.length < 2) return y;
+  const camps = insights.camps.slice(0, 4);
+  const stackTitle = insights.stack_pattern ? STACK_PATTERN[insights.stack_pattern]?.title : null;
+  const totalMsgs = d.report.chat_style.message_count;
+
+  text(ctx, '模型阵营分工', PAD, y + 26, f(900, 28, SERIF), C.paper);
+  if (stackTitle) text(ctx, stackTitle, W - PAD, y + 26, f(700, 20, SERIF), C.lime, 'right');
+  y += 42;
+
+  // Full-width proportional stacked bar across INNER
+  const barGap = 4;
+  const barWs = allocateWidths(camps.map(c => Math.max(0.005, c.token_share)), INNER, barGap, 18);
+  let bx = PAD;
+  camps.forEach((c, i) => {
+    const meta = MODEL_ARCHETYPE[c.camp];
+    rr(ctx, bx, y, barWs[i], 18, 6);
+    ctx.fillStyle = meta.color;
+    ctx.fill();
+    bx += barWs[i] + barGap;
+  });
+  y += 30;
+
+  // Adaptive grid: 2 -> 2 cols, 3 -> 3 cols, 4 -> 2 cols (always 100% filled rows!)
+  const cols = camps.length === 3 ? 3 : 2;
+  const gap = 12;
+  const cw = (INNER - gap * (cols - 1)) / cols;
+  const ch = 104;
+  const rows = Math.ceil(camps.length / cols);
+  const compactCol = cols === 3;
+
+  camps.forEach((c, idx) => {
+    const col = idx % cols, row = Math.floor(idx / cols);
+    const x = PAD + col * (cw + gap), yy = y + row * (ch + gap);
+    const meta = MODEL_ARCHETYPE[c.camp];
+    const mShare = totalMsgs > 0 && c.human_messages > 0 ? c.human_messages / totalMsgs : 0;
+
+    rr(ctx, x, yy, cw, ch, 14);
+    ctx.fillStyle = C.ink2; ctx.fill();
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+
+    // Brand dot + label + token share
+    rr(ctx, x + 18, yy + 22, 10, 10, 3); ctx.fillStyle = meta.color; ctx.fill();
+    const nameFont = f(700, compactCol ? 17 : 19, SANS);
+    const shareText = `算力 ${sharePct(c.token_share)}`;
+    const shareFont = f(700, compactCol ? 15 : 17, MONO);
+    ctx.font = shareFont; const sw = ctx.measureText(shareText).width;
+    text(ctx, fitText(ctx, meta.label, cw - 36 - sw - 20, nameFont), x + 36, yy + 33, nameFont, C.paper);
+    text(ctx, shareText, x + cw - 18, yy + 33, shareFont, meta.color, 'right');
+
+    // Dual micro bars (token share + human interaction share)
+    const trackW = cw - 36;
+    rr(ctx, x + 18, yy + 48, trackW, 7, 4); ctx.fillStyle = C.ink4; ctx.fill();
+    rr(ctx, x + 18, yy + 48, Math.max(8, trackW * Math.min(1, c.token_share)), 7, 4); ctx.fillStyle = meta.color; ctx.fill();
+    if (mShare > 0) {
+      rr(ctx, x + 18, yy + 60, trackW, 5, 3); ctx.fillStyle = C.ink4; ctx.fill();
+      rr(ctx, x + 18, yy + 60, Math.max(8, trackW * Math.min(1, mShare)), 5, 3); ctx.fillStyle = C.lime; ctx.fill();
+    }
+
+    // Concise metadata footer
+    const parts: string[] = [];
+    if (c.human_messages > 0) parts.push(`互动 ${sharePct(mShare)} · ${int(c.human_messages)} 句`);
+    else parts.push(`${int(c.sessions)} 场`);
+    if (!prefs.hideAutomation && c.auto_token_share >= 0.2) parts.push(`后台 ${pct(c.auto_token_share)}`);
+    else if (c.swear_count > 0) parts.push(`挨骂 ${int(c.swear_count)} 处`);
+    const metaFont = f(500, compactCol ? 13 : 14, MONO);
+    text(ctx, fitText(ctx, parts.join(' · '), trackW, metaFont), x + 18, yy + 88, metaFont, C.mute);
+  });
+
+  return y + rows * ch + (rows - 1) * gap + 32;
+}
+
+/** Adaptive Automation & Guardrail summary block: stretches active metrics evenly across 100% width. */
+function automationBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): number {
+  const r = d.report;
+  const auto = prefs.hideAutomation ? undefined : r.automation;
+  if (!prefs.posterAuto || !auto || (auto.auto_only_sessions + auto.mixed_sessions) === 0) return y;
+
+  const metrics: { k: string; v: string; accent: string }[] = [
+    { k: '后台线程', v: int(auto.threads) + ' 条', accent: C.paper },
+    { k: '触发任务', v: int(auto.messages) + ' 轮', accent: C.paper },
+  ];
+  if ((auto.guard_rules ?? 0) > 0) metrics.push({ k: '门禁防线', v: int(auto.guard_rules!) + ' 轮', accent: C.amber });
+  if ((r.vibe_notes?.ask_back_count ?? 0) >= 5) metrics.push({ k: 'AI 敲门', v: int(r.vibe_notes!.ask_back_count!) + ' 次', accent: C.lime });
+  else if ((auto.aborted_runs ?? 0) > 0) metrics.push({ k: '中断停跑', v: int(auto.aborted_runs!) + ' 次', accent: C.red });
+
+  const cardH = 176;
+  rr(ctx, PAD, y, INNER, cardH, 18);
+  ctx.fillStyle = C.ink2; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,184,48,.32)'; ctx.lineWidth = 1.4; ctx.stroke();
+
+  text(ctx, '后台自动化与门禁分账', PAD + 24, y + 36, f(900, 22, SERIF), C.paper);
+  const headRight = `纯后台占会话 ${pct(auto.session_share)} · 占实测算力 ${pct(auto.token_share)}`;
+  text(ctx, fitText(ctx, headRight, INNER - 280, f(700, 16, MONO)), W - PAD - 24, y + 36, f(700, 16, MONO), C.amber, 'right');
+
+  // Split bar
+  const segs: { val: number; color: string; label: string }[] = [];
+  if (auto.human_only_sessions > 0) segs.push({ val: auto.human_only_sessions, color: C.lime, label: `真人独聊 ${int(auto.human_only_sessions)} 场` });
+  if (auto.mixed_sessions > 0) segs.push({ val: auto.mixed_sessions, color: C.amber, label: `人机混跑 ${int(auto.mixed_sessions)} 场` });
+  if (auto.auto_only_sessions > 0) segs.push({ val: auto.auto_only_sessions, color: C.red, label: `纯后台 ${int(auto.auto_only_sessions)} 场` });
+  const barX = PAD + 24, barW = INNER - 48, barGap = 4;
+  const segWs = allocateWidths(segs.map(s => s.val), barW, barGap, 16);
+  let sx = barX;
+  segs.forEach((s, i) => {
+    rr(ctx, sx, y + 52, segWs[i], 12, 6);
+    ctx.fillStyle = s.color; ctx.fill();
+    sx += segWs[i] + barGap;
+  });
+  text(ctx, fitText(ctx, segs.map(s => s.label).join('  ·  '), barW, f(500, 14, MONO)), barX, y + 84, f(500, 14, MONO), C.paper2);
+
+  // Evenly stretched metric cells across barW (zero trailing empty space!)
+  const mGap = 10;
+  const mw = (barW - mGap * (metrics.length - 1)) / metrics.length;
+  metrics.forEach((m, i) => {
+    const mx = barX + i * (mw + mGap), my = y + 98;
+    rr(ctx, mx, my, mw, 58, 10);
+    ctx.fillStyle = C.ink3; ctx.fill();
+    text(ctx, m.k, mx + 14, my + 22, f(600, 13, SANS), C.mute);
+    text(ctx, fitText(ctx, m.v, mw - 28, f(700, 20, MONO)), mx + 14, my + 48, f(700, 20, MONO), m.accent);
+  });
+
+  return y + cardH + 32;
+}
+
+/** Adaptive Meme Alerts block: 2 equal-height side-by-side cards in full mode when >=2 memes, else crisp single banner. */
+function memeAlertsBlock(ctx: Ctx, memes: MemeAlertCard[], prefs: PrivacyPrefs, y: number): number {
+  if (!prefs.posterMemes || !memes.length) return y;
+  const accentOf = (t: MemeAlertCard['tone']) => (t === 'red' ? C.red : t === 'lime' ? C.lime : t === 'blue' ? C.blue : C.amber);
+
+  if (prefs.posterMode === 'full' && memes.length >= 2) {
+    const pair = memes.slice(0, 2);
+    const gap = 14;
+    const cw = (INNER - gap) / 2;
+    const bodyFont = f(500, 16, SANS);
+    ctx.font = bodyFont;
+    const wrapped = pair.map(m => wrap(ctx, m.posterLine, cw - 36).slice(0, 2));
+    const maxLines = Math.max(...wrapped.map(w => w.length), 1);
+    const cardH = 80 + maxLines * 24 + 16;
+
+    pair.forEach((m, i) => {
+      const x = PAD + i * (cw + gap);
+      const accent = accentOf(m.tone);
+      rr(ctx, x, y, cw, cardH, 16);
+      ctx.fillStyle = C.ink2; ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 1.5; ctx.stroke();
+      text(ctx, m.code, x + 18, y + 30, f(700, 13, MONO), accent);
+      text(ctx, fitText(ctx, m.title, cw - 36, f(900, 21, SERIF)), x + 18, y + 59, f(900, 21, SERIF), C.paper);
+      wrapped[i].forEach((l, li) => text(ctx, l, x + 18, y + 86 + li * 24, bodyFont, C.paper2));
+    });
+    return y + cardH + 32;
+  }
+
+  const topMeme = memes[0];
+  const accent = accentOf(topMeme.tone);
+  rr(ctx, PAD, y, INNER, 58, 12);
+  ctx.fillStyle = C.ink2; ctx.fill();
+  ctx.strokeStyle = accent; ctx.lineWidth = 1.6; ctx.stroke();
+  text(ctx, '名场面警报', PAD + 20, y + 36, f(800, 17, SANS), accent);
+  const lineFont = f(700, 20, SERIF);
+  text(ctx, fitText(ctx, topMeme.posterLine, INNER - 148, lineFont), PAD + 126, y + 37, lineFont, C.paper);
+  return y + 58 + 32;
+}
+
+function measureBubbleRight(ctx: Ctx, s: string, max: number, size = 22) {
+  ctx.font = f(600, size, SANS);
+  const lines = wrap(ctx, s, max);
+  const lh = size * 1.42;
+  return lines.length * lh + 24;
+}
+
+/** Adaptive catchphrase + buddy-summary block: balances left & right columns so short bubbles never leave an empty left void. */
+function voiceBlock(ctx: Ctx, d: Draft, y: number): number {
+  const r = d.report;
+  const bubbles = (r.chat_style.bubbles ?? []).filter(b => b !== r.heatmap_stories[0]?.quote).slice(0, 3);
+  const summary = r.chat_style.summary?.trim() || '';
+  if (!bubbles.length && !summary) return y;
+
+  const topIntents = r.top_phrases.slice(0, 3).map(p => INTENT[p.id]).filter(Boolean);
+  const metaParts: string[] = [];
+  if (r.chat_style.median_chars) metaParts.push(`中位 ${int(r.chat_style.median_chars)} 字`);
+  else if (r.chat_style.avg_chars) metaParts.push(`均长 ${int(r.chat_style.avg_chars)} 字`);
+  if (topIntents.length) metaParts.push(`高频：${topIntents.join(' / ')}`);
+  const metaLine = metaParts.join(' · ');
+
+  // Case 1: Both summary and bubbles -> balanced 2-column card (zero empty left void!)
+  if (summary && bubbles.length) {
+    const padX = 26, padY = 24, colGap = 24;
+    const leftW = Math.round((INNER - padX * 2 - colGap) * 0.48);
+    const rightW = INNER - padX * 2 - colGap - leftW;
+    const sumFont = f(500, 18, SANS);
+    ctx.font = sumFont;
+    const sumLines = wrap(ctx, summary, leftW).slice(0, 5);
+    const leftH = 34 + sumLines.length * 28 + (metaLine ? 28 : 0);
+    const bubMax = rightW - 96;
+    const rightH = 34 + bubbles.reduce((acc, b, i) => acc + measureBubbleRight(ctx, b, bubMax, 20) + (i ? 12 : 0), 0);
+    const cardH = Math.max(leftH, rightH) + padY * 2;
+
+    rr(ctx, PAD, y, INNER, cardH, 18);
+    ctx.fillStyle = C.ink2; ctx.fill();
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+
+    // Left: buddy summary + median/intent meta
+    const lx = PAD + padX;
+    text(ctx, '老搭子评语', lx, y + padY + 18, f(800, 17, SANS), C.amber);
+    sumLines.forEach((l, i) => text(ctx, l, lx, y + padY + 50 + i * 28, sumFont, C.paper2));
+    if (metaLine) {
+      text(ctx, fitText(ctx, metaLine, leftW, f(500, 14, MONO)), lx, y + cardH - padY + 2, f(500, 14, MONO), C.mute);
+    }
+
+    // Subtle vertical divider
+    const divX = lx + leftW + Math.round(colGap / 2);
+    ctx.save();
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(divX, y + padY); ctx.lineTo(divX, y + cardH - padY); ctx.stroke();
+    ctx.restore();
+
+    // Right: top 3 catchphrase bubbles
+    const rx = PAD + INNER - padX;
+    text(ctx, '年度口头禅', divX + Math.round(colGap / 2), y + padY + 18, f(800, 17, SANS), C.lime);
+    let by = y + padY + 34;
+    for (const b of bubbles) by += bubbleRight(ctx, b, rx, by, bubMax, 20) + 12;
+
+    return y + cardH + 28;
+  }
+
+  // Case 2: Only bubbles (summary cleared) -> wrap compact green pills across full card width
+  if (bubbles.length) {
+    const padX = 24, padY = 22, gapX = 12, gapY = 12;
+    const pillFont = f(600, 20, SANS);
+    ctx.font = pillFont;
+    const availW = INNER - padX * 2;
+    const rows: { text: string; w: number }[][] = [[]];
+    let curW = 0;
+    for (const b of bubbles) {
+      const label = fitText(ctx, `「${b}」`, availW - 36, pillFont);
+      ctx.font = pillFont;
+      const pw = Math.min(availW, ctx.measureText(label).width + 36);
+      if (rows[rows.length - 1].length && curW + gapX + pw > availW) {
+        rows.push([{ text: label, w: pw }]);
+        curW = pw;
+      } else {
+        rows[rows.length - 1].push({ text: label, w: pw });
+        curW += (rows[rows.length - 1].length > 1 ? gapX : 0) + pw;
+      }
+    }
+    const cardH = padY + 34 + rows.length * 46 + (rows.length - 1) * gapY + padY;
+    rr(ctx, PAD, y, INNER, cardH, 18);
+    ctx.fillStyle = C.ink2; ctx.fill();
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+    text(ctx, '年度口头禅', PAD + padX, y + padY + 18, f(900, 22, SERIF), C.paper);
+    if (metaLine) text(ctx, fitText(ctx, metaLine, INNER - 220, f(500, 14, MONO)), W - PAD - padX, y + padY + 18, f(500, 14, MONO), C.mute, 'right');
+
+    let py = y + padY + 36;
+    for (const row of rows) {
+      let px = PAD + padX;
+      for (const item of row) {
+        rr(ctx, px, py, item.w, 46, 12);
+        ctx.fillStyle = C.wx; ctx.fill();
+        text(ctx, item.text, px + 18, py + 30, pillFont, '#111');
+        px += item.w + gapX;
+      }
+      py += 46 + gapY;
+    }
+    return y + cardH + 28;
+  }
+
+  // Case 3: Only summary (bubbles cleared) -> crisp full-width summary card
+  const padX = 26, padY = 22;
+  const sumFont = f(500, 19, SANS);
+  ctx.font = sumFont;
+  const sumLines = wrap(ctx, summary, INNER - padX * 2).slice(0, 4);
+  const cardH = padY + 34 + sumLines.length * 29 + padY;
+  rr(ctx, PAD, y, INNER, cardH, 18);
+  ctx.fillStyle = C.ink2; ctx.fill();
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+  text(ctx, '老搭子评语', PAD + padX, y + padY + 18, f(800, 17, SANS), C.amber);
+  if (metaLine) text(ctx, fitText(ctx, metaLine, INNER - 220, f(500, 14, MONO)), W - PAD - padX, y + padY + 18, f(500, 14, MONO), C.mute, 'right');
+  sumLines.forEach((l, i) => text(ctx, l, PAD + padX, y + padY + 50 + i * 29, sumFont, C.paper2));
+  return y + cardH + 28;
+}
+
 function measureHeight(fn: (ctx: Ctx) => Promise<number>) {
-  const c = document.createElement('canvas'); c.width = W; c.height = 6000;
+  const c = document.createElement('canvas'); c.width = W; c.height = 6800;
   return fn(c.getContext('2d')!);
 }
 
-/* ---------------- unified concise long share image ---------------- */
+/* ---------------- unified adaptive long share image ---------------- */
 export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLCanvasElement> {
   const r = d.report, p = detail.primary;
+  const prefs = resolvePrefs(d.prefs);
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const playstyle = r.builder_persona.playstyle ? PLAYSTYLE[r.builder_persona.playstyle] : null;
-  const topMeme = selectMemeAlerts(r)[0] ?? null;
+  const memes = selectMemeAlerts(r, { hideAutomation: prefs.hideAutomation });
+  const stackTitle = r.model_insights?.stack_pattern ? STACK_PATTERN[r.model_insights.stack_pattern]?.title ?? '' : '';
   await ensureFonts([
-    p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title, playstyle?.name ?? '',
-    topMeme?.title ?? '', topMeme?.posterLine ?? '',
-    ...(r.chat_style.bubbles ?? []), ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
-    r.top_project_name ?? '', r.swear_top_word ?? '', d.display_name, ...detail.badges.map(b => b.name),
-    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报',
+    p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title, playstyle?.name ?? '', stackTitle,
+    ...memes.flatMap(m => [m.title, m.posterLine]),
+    ...(r.chat_style.bubbles ?? []), r.chat_style.summary ?? '', ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
+    r.top_project_name ?? '', ...(r.top_projects ?? []).map(x => x.name), r.swear_top_word ?? '', d.display_name,
+    ...detail.badges.map(b => b.name),
+    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报模型阵营分工后台自动化与门禁分账其余重点坑算力互动线程触发任务防线敲门中断停跑',
   ]);
 
   const paint = async (ctx: Ctx) => {
@@ -303,7 +610,7 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       text(ctx, '仅展示账单与后台统计', cx, y + 114, f(900, 42, SERIF), C.paper);
       para(ctx, `真人有效发言仅 ${int(r.chat_style.message_count)} 条（不足 15 条门槛），为避免把后台自动化或极少样本误诊为性格标签，本图省略人格确诊。`, cx, y + 158, INNER - 72, f(500, 21, SANS), C.paper2, 30, 2);
       y += heroH + 30;
-      y = statsGrid(ctx, d, y) + 38;
+      y = statsGrid(ctx, d, prefs, y) + 34;
     } else {
       const leftMaxW = 580;
       const metaFont = f(700, 18, MONO);
@@ -315,27 +622,27 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
 
       ctx.font = f(500, 24, SANS);
       const subLines = wrap(ctx, p.subtitle, 540).slice(0, 2);
-      const heroH = Math.max(336 + extraMetaH, 250 + extraMetaH + subLines.length * 36 + 38);
+      const heroH = Math.max(316, 256 + extraMetaH + subLines.length * 34 + 44);
       rr(ctx, PAD, y, INNER, heroH, 24);
       ctx.fillStyle = C.ink2; ctx.fill();
       ctx.strokeStyle = 'rgba(255,75,43,.45)'; ctx.lineWidth = 2; ctx.stroke();
 
       const cx = PAD + 36;
       metaLines.forEach((l, i) => text(ctx, l, cx, y + 46 + i * 26, metaFont, i === 0 ? C.lime : C.amber));
-      text(ctx, p.handle, cx - 4, y + 154 + extraMetaH, f(700, p.handle.length >= 5 ? 104 : 132, MONO), C.paper);
-      text(ctx, p.title, cx, y + 216 + extraMetaH, f(900, 48, SERIF), C.paper);
-      subLines.forEach((l, i) => text(ctx, l, cx, y + 260 + extraMetaH + i * 34, f(500, 24, SANS), C.paper2));
-      text(ctx, p.keywords.map(k => '#' + k).join('   '), cx, y + heroH - 28, f(600, 18, SANS), C.amber);
+      text(ctx, p.handle, cx - 4, y + 150 + extraMetaH, f(700, p.handle.length >= 5 ? 104 : 132, MONO), C.paper);
+      text(ctx, p.title, cx, y + 212 + extraMetaH, f(900, 48, SERIF), C.paper);
+      subLines.forEach((l, i) => text(ctx, l, cx, y + 256 + extraMetaH + i * 34, f(500, 24, SANS), C.paper2));
+      text(ctx, p.keywords.map(k => '#' + k).join('   '), cx, y + heroH - 26, f(600, 18, SANS), C.amber);
 
-      await drawEmblem(ctx, p.code, p.visual_motif, PAD + INNER - 304, y + 24, 276, undefined, p.handle);
-      stamp(ctx, PAD + INNER - 98, y + heroH - 54);
-      y += heroH + 24;
+      await drawEmblem(ctx, p.code, p.visual_motif, PAD + INNER - 304, y + Math.round((heroH - 276) / 2), 276, undefined, p.handle);
+      stamp(ctx, PAD + INNER - 98, y + heroH - 52);
+      y += heroH + 22;
 
       // AI behind-the-back roast bubble right under hero
-      y += bubbleLeft(ctx, p.ai_pov, PAD, y, INNER) + 34;
+      y += bubbleLeft(ctx, p.ai_pov, PAD, y, INNER) + 32;
 
       // 2. 2x3 core vital stats
-      y = statsGrid(ctx, d, y) + 38;
+      y = statsGrid(ctx, d, prefs, y) + 34;
 
       // 3. Compact 4 diagnosis axes + partner/nemesis duo
       y = compactAxes(ctx, d, y) + 22;
@@ -349,57 +656,62 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
         ctx.font = f(600, 19, SANS);
         text(ctx, wrap(ctx, m.title, half - 134)[0], x + 120, y + 98, f(600, 19, SANS), C.paper2);
       }
-      y += 118 + 38;
+      y += 118 + 34;
     }
 
-    // 4. 7x24 heatmap + top story + optional easter egg
-    y = heatmapBlock(ctx, d, y) + 36;
+    // 4. 7x24 heatmap + top story + optional sleep check / easter egg
+    y = heatmapBlock(ctx, d, prefs, y) + 32;
 
-    // 5. Top 3 catchphrases
-    const bubbles = (r.chat_style.bubbles ?? []).filter(b => b !== r.heatmap_stories[0]?.quote).slice(0, 3);
-    if (bubbles.length) {
-      text(ctx, '年度口头禅', PAD, y + 26, f(900, 30, SERIF), C.paper);
-      y += 50;
-      for (const b of bubbles) y += bubbleRight(ctx, b, W - PAD, y, 660, 24) + 14;
-      y += 22;
-    }
+    // 5. Adaptive voice block: buddy summary + catchphrases (collapses cleanly when both cleared)
+    y = voiceBlock(ctx, d, y);
 
-    // 6. Top project & main/cold model bar
+    // 6. Top project (+ optional visible Top 2–5 strip) & main/cold model bar
     const hasCold = r.min_model && r.min_model !== r.top_model;
-    const projH = hasCold ? 136 : 118;
+    const subProjs = r.top_project_name !== null ? (r.top_projects ?? []).slice(1, 5) : [];
+    const baseProjH = hasCold ? 136 : 118;
+    const projH = baseProjH + (subProjs.length ? 42 : 0);
     rr(ctx, PAD, y, INNER, projH, 18); ctx.fillStyle = C.ink2; ctx.fill(); ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
     text(ctx, '全年死磕', PAD + 28, y + 38, f(600, 18, SANS), C.mute);
     if (r.top_project_name) {
-      ctx.font = f(900, 34, SERIF);
-      text(ctx, wrap(ctx, r.top_project_name, 480)[0], PAD + 28, y + 84, f(900, 34, SERIF), C.paper);
+      const pFont = f(900, 34, SERIF);
+      text(ctx, fitText(ctx, r.top_project_name, r.top_model ? 480 : INNER - 56, pFont), PAD + 28, y + 84, pFont, C.paper);
     } else {
       ctx.fillStyle = C.paper; ctx.fillRect(PAD + 28, y + 54, 196, 34);
       text(ctx, '已打码', PAD + 240, y + 82, f(900, 24, SERIF), C.red);
     }
-    text(ctx, `吞掉 ${pct(r.top_project_share)} Token`, PAD + 28, y + 114, f(500, 16, SANS), C.mute);
+    text(ctx, `吞掉 ${pct(r.top_project_share)} Token · ${int(r.top_project_sessions)} 场`, PAD + 28, y + 114, f(500, 16, SANS), C.mute);
     if (r.top_model) {
       text(ctx, '正宫模型', W - PAD - 28, y + 38, f(600, 18, SANS), C.mute, 'right');
       text(ctx, modelDisplayName(r.top_model), W - PAD - 28, y + 82, f(700, 28, SANS), C.lime, 'right');
     }
-    if (hasCold) text(ctx, `冷宫 ${modelDisplayName(r.min_model!)}（仅 ${int(r.min_model_sessions)} 场）`, W - PAD - 28, y + 114, f(500, 16, SANS), '#8fd3ff', 'right');
-    y += projH + (topMeme ? 14 : 34);
-    if (topMeme) {
-      const accent = topMeme.tone === 'red' ? C.red : topMeme.tone === 'lime' ? C.lime : topMeme.tone === 'blue' ? '#8fd3ff' : C.amber;
-      rr(ctx, PAD, y, INNER, 58, 12);
-      ctx.fillStyle = C.ink2; ctx.fill();
-      ctx.strokeStyle = accent; ctx.lineWidth = 1.6; ctx.stroke();
-      text(ctx, '名场面警报', PAD + 20, y + 36, f(800, 17, SANS), accent);
-      const lineFont = f(700, 20, SERIF);
-      text(ctx, fitText(ctx, topMeme.posterLine, INNER - 148, lineFont), PAD + 126, y + 37, lineFont, C.paper);
-      y += 58 + 34;
+    if (hasCold) text(ctx, `冷宫 ${modelDisplayName(r.min_model!)}（仅 ${int(r.min_model_sessions)} 场）`, W - PAD - 28, y + 114, f(500, 16, SANS), C.blue, 'right');
+    if (subProjs.length) {
+      const divY = y + baseProjH;
+      ctx.save();
+      ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(PAD + 28, divY); ctx.lineTo(W - PAD - 28, divY); ctx.stroke();
+      ctx.restore();
+      const subLine = '其余重点坑：' + subProjs.map((sp, idx) => `#${idx + 2} ${sp.name} (${sharePct(sp.share)})`).join('  ·  ');
+      const subFont = f(500, 14, MONO);
+      text(ctx, fitText(ctx, subLine, INNER - 56, subFont), PAD + 28, divY + 28, subFont, C.paper2);
     }
+    y += projH + 28;
 
-    // 7. Compact multi-row badges grid (supports 1..10 unlocked badges)
+    // 7. Adaptive Model Camp Division block (optional)
+    y = campDivisionBlock(ctx, d, prefs, y);
+
+    // 8. Adaptive Automation & Guardrail block (optional)
+    y = automationBlock(ctx, d, prefs, y);
+
+    // 9. Adaptive Meme Alerts (1 banner or 2 balanced cards)
+    y = memeAlertsBlock(ctx, memes, prefs, y);
+
+    // 10. Balanced multi-row badges grid (never leaves an awkward 1-badge trailing row)
     if (detail.badges.length) {
       text(ctx, `解锁徽章 · ${detail.badges.length} / ${catalog.badges.length}`, PAD, y + 24, f(900, 26, SERIF), C.paper);
       y += 42;
-      const perRow = Math.min(5, detail.badges.length);
-      const rows = Math.ceil(detail.badges.length / perRow);
+      const rows = Math.ceil(detail.badges.length / 5);
+      const perRow = Math.ceil(detail.badges.length / rows);
       for (let row = 0; row < rows; row++) {
         const slice = detail.badges.slice(row * perRow, (row + 1) * perRow);
         const bw = INNER / slice.length;

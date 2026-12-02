@@ -16,8 +16,11 @@ export function sanitizeReportProjects(report: Report): Report {
     delete next.top_projects;
     return next;
   }
-  if (Array.isArray(next.top_projects) && next.top_projects.length && next.top_projects[0].name !== next.top_project_name) {
-    next.top_projects = [{ ...next.top_projects[0], name: next.top_project_name }];
+  if (Array.isArray(next.top_projects)) {
+    const cleaned = next.top_projects.filter(p => typeof p?.name === 'string' && p.name.trim().length > 0);
+    if (!cleaned.length) delete next.top_projects;
+    else if (cleaned[0].name !== next.top_project_name) next.top_projects = [{ ...cleaned[0], name: next.top_project_name }];
+    else next.top_projects = cleaned;
   }
   return next;
 }

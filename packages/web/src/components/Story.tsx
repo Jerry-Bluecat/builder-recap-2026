@@ -7,6 +7,7 @@ import { Opening } from '../acts/Opening';
 import { Persona } from '../acts/Persona';
 import { Vibes } from '../acts/Vibes';
 import { isLowSample } from '../lib/data';
+import { resolvePrefs } from '../lib/draft';
 import { useInView } from '../lib/hooks';
 import { agentName } from '../lib/labels';
 import { navigate, withBase } from '../lib/router';
@@ -19,18 +20,19 @@ export function Story({ draft, detail, banner, act8, actions }: {
   draft: Draft; detail: PersonaDetail; banner: ReactNode; act8: ReactNode; actions?: ReactNode;
 }) {
   const r = draft.report;
+  const prefs = resolvePrefs(draft.prefs);
   return (
     <div className="report">
       <TopBar banner={banner} actions={actions} />
       <SideNav />
       <main className="story">
         <Cover r={r} name={draft.display_name} detail={detail} />
-        <Opening r={r} name={draft.display_name} />
-        <Burn r={r} />
-        <Heatmap r={r} />
-        <Vibes r={r} />
+        <Opening r={r} name={draft.display_name} hideAutomation={prefs.hideAutomation} />
+        <Burn r={r} hideUsd={prefs.hideUsd} />
+        <Heatmap r={r} hideEasterEgg={prefs.hideEasterEgg} hideAutomation={prefs.hideAutomation} />
+        <Vibes r={r} hideAutomation={prefs.hideAutomation} />
         <Danmaku r={r} />
-        <Arsenal r={r} />
+        <Arsenal r={r} hideAutomation={prefs.hideAutomation} />
         <Persona r={r} detail={detail} />
         {act8}
       </main>

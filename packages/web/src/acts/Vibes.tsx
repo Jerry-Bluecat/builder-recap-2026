@@ -5,7 +5,7 @@ import { useCount, useInView } from '../lib/hooks';
 import { INTENT, INTENT_SAYING, modelDisplayName } from '../lib/labels';
 import type { Report } from '../lib/types';
 
-export function Vibes({ r }: { r: Report }) {
+export function Vibes({ r, hideAutomation = false }: { r: Report; hideAutomation?: boolean }) {
   const [ref, run] = useInView<HTMLDivElement>(0.3);
   const ratio = r.user_chars ? r.assistant_chars / r.user_chars : 0;
   const ratioN = useCount(Math.round(ratio), run);
@@ -40,7 +40,7 @@ export function Vibes({ r }: { r: Report }) {
         <Throttle r={r} />
       </div>
 
-      <BoundaryEgg r={r} />
+      <BoundaryEgg r={r} hideAutomation={hideAutomation} />
 
       {phrases.length > 0 && (
         <div className="phrases rv" style={I(2)}>
@@ -124,10 +124,10 @@ function Merit({ r }: { r: Report }) {
   );
 }
 
-function BoundaryEgg({ r }: { r: Report }) {
+function BoundaryEgg({ r, hideAutomation }: { r: Report; hideAutomation: boolean }) {
   const ask = r.vibe_notes?.ask_back_count ?? 0;
-  const guard = r.automation?.guard_rules ?? 0;
-  const abort = r.automation?.aborted_runs ?? 0;
+  const guard = hideAutomation ? 0 : (r.automation?.guard_rules ?? 0);
+  const abort = hideAutomation ? 0 : (r.automation?.aborted_runs ?? 0);
   if (ask < 5 && guard < 10) return null;
   const guardWins = guard >= 10 && guard >= ask;
   const stamp = guardWins ? '门禁' : '敲门';

@@ -11,7 +11,7 @@ export const CAMP_COLOR: Record<Camp, string> = {
   codebuddy: '#34d399', workbuddy: '#c084fc', qoder: '#facc15', other: '#8d8576',
 };
 
-export function Burn({ r }: { r: Report }) {
+export function Burn({ r, hideUsd = false }: { r: Report; hideUsd?: boolean }) {
   const [ref, run] = useInView<HTMLDivElement>(0.3);
   const total = useCount(r.total_tokens, run, 1800);
   const big = cn(total);
@@ -36,7 +36,7 @@ export function Burn({ r }: { r: Report }) {
             </div>
           </div>
         </div>
-        <Receipt r={r} />
+        <Receipt r={r} hideUsd={hideUsd} />
       </div>
       <Months r={r} run={run} />
     </Act>
@@ -54,7 +54,7 @@ function Gauge({ v }: { v: number }) {
   );
 }
 
-function Receipt({ r }: { r: Report }) {
+function Receipt({ r, hideUsd }: { r: Report; hideUsd: boolean }) {
   const seed = certNo(r.generated_at);
   const bars = Array.from({ length: 46 }, (_, i) => ((parseInt(seed, 16) >> (i % 20)) ^ (i * 7)) % 4 + 1);
   return (
@@ -70,9 +70,9 @@ function Receipt({ r }: { r: Report }) {
         <Line k="旗舰模型占比" v={pct(r.flagship_token_share, 1)} />
         <Line k="对话场次" v={int(r.total_sessions)} />
         <hr />
-        <Line k="折合 API 标价" v={usd(r.estimated_usd)} big />
+        <Line k="折合 API 标价" v={hideUsd ? '已打码' : usd(r.estimated_usd)} big />
         <Line k="计价口径" v={r.pricing_version} />
-        <p className="receipt-note">* 按公开 API 标价估算，不等于你的真实账单</p>
+        <p className="receipt-note">{hideUsd ? '* 等值金额已在隐私台打码隐藏' : '* 按公开 API 标价估算，不等于你的真实账单'}</p>
         <div className="barcode" aria-hidden>{bars.map((w, i) => <i key={i} style={{ width: w }} />)}</div>
         <p className="receipt-foot mono">谢谢惠顾 · 明年接着烧</p>
       </div>

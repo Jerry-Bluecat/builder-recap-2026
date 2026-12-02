@@ -81,8 +81,19 @@ export interface Persona {
 export interface Badge { id: string; name: string; desc: string; visual_motif: string }
 export interface PersonaDetail { primary: Persona; secondary: Persona; badges: Badge[] }
 
+/** Purely client-side privacy & poster export preferences (never sent to server or written into report-v1 schema). */
+export interface PrivacyPrefs {
+  hideUsd: boolean;
+  hideEasterEgg: boolean;
+  hideAutomation: boolean;
+  posterMode: 'compact' | 'full';
+  posterCamps: boolean;
+  posterAuto: boolean;
+  posterMemes: boolean;
+}
+
 /** Everything the story needs to render: the report plus metadata that lives outside it. */
-export interface Draft { report: Report; display_name: string; visibility: Visibility }
+export interface Draft { report: Report; display_name: string; visibility: Visibility; prefs?: Partial<PrivacyPrefs> }
 
 export interface SharedView {
   report_id: string; display_name: string | null; visibility: Visibility; created_at: string; updated_at: string;
