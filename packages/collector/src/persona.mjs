@@ -75,7 +75,7 @@ export function persona(report, phrases = new Map(report.top_phrases.map(p=>[p.i
   // Equal weight per conceptual axis; the three craft coordinates share one vote.
   const distance = p => Math.sqrt(p.prototype_vector.reduce((acc,v,i)=>acc+(v-vector[i])**2*(i<3 ? 1 : 1/3),0)/4);
   const primary = catalog.personas.find(p=>p.code===code);
-  const secondary = catalog.personas.filter(p=>p!==primary).sort((a,b)=>distance(a)-distance(b) || a.code.localeCompare(b.code))[0];
+  const secondaryCode = pickSecondaryCode(code, clock, prompting, temper, craft, weakAxes);
   const badges = [
     ['token_burner',r.total_tokens >= 10_000_000_000],['flagship_loyalist',r.total_tokens>0 && r.flagship_token_share>=0.7],
     ['rate_limit_regular',r.rate_limit_hits>=10],['la_4am',r.night_owl_share>=0.12 && style.message_count>=20],
@@ -84,7 +84,26 @@ export function persona(report, phrases = new Map(report.top_phrases.map(p=>[p.i
     ['poetic_roaster',r.swear_count>=30],['bilingual_coder',style.message_count>=20 && style.english_share>=0.2 && style.english_share<=0.8]
   ].filter(([,active])=>active).map(([id])=>id);
   const playstyle = pickPlaystyle(r, signals);
-  return {primary_code:code,secondary_code:secondary.code,confidence:+(0.68+0.31*(1-distance(primary))).toFixed(4),
+  return {primary_code:code,secondary_code:secondaryCode,confidence:+(0.68+0.31*(1-distance(primary))).toFixed(4),
     axis_scores:Object.fromEntries(['clock_night','prompting_verbose','temperament_roast','craft_a','craft_f','craft_x'].map((k,i)=>[k,+vector[i].toFixed(6)])),
     badges,playstyle,...(weakAxes.length ? {weak_axes:weakAxes} : {})};
+}
+
+function pickSecondaryCode(code, clock, prompting, temper, craft, weakAxes) {
+  const craftOrder = [0, 1, 2].sort((a, b) => craft[b] - craft[a] || a - b);
+  const craftRunnerUp = craftOrder[1];
+  const candidates = [
+    { axis: 'clock', margin: Math.abs(2 * clock - 1), next: (code[0] === 'N' ? 'D' : 'N') + code.slice(1) },
+    { axis: 'prompting', margin: Math.abs(2 * prompting - 1), next: code[0] + (code[1] === 'V' ? 'B' : 'V') + code.slice(2) },
+    { axis: 'temperament', margin: Math.abs(2 * temper - 1), next: code.slice(0, 2) + (code[2] === 'R' ? 'P' : 'R') + code[3] },
+    { axis: 'craft', margin: craft[craftOrder[0]] - craft[craftRunnerUp], next: code.slice(0, 3) + 'AFX'[craftRunnerUp] }
+  ];
+  const weak = new Set(weakAxes);
+  const nonWeak = candidates.filter(c => !weak.has(c.axis));
+  const pool = nonWeak.length ? nonWeak : candidates;
+  let best = pool[0];
+  for (let i = 1; i < pool.length; i++) {
+    if (pool[i].margin < best.margin) best = pool[i];
+  }
+  return best.next;
 }

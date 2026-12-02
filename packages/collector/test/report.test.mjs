@@ -55,6 +55,78 @@ test('24 型可由其四轴稳定命中，副人格独立，置信度与距离�
   }
   assert.equal(codes.size,24);
 });
+test('副人格按四轴最小边界边距翻转：近边界翻对应轴、跳过弱轴、精确平局确定且不改主型与置信度',()=>{
+  const mk = ({clockNight, medianChars, shortShare, sumR, sumP, craftIntent}) => {
+    const r = structuredClone(sample);
+    r.tool_usage.supported = false;
+    r.heatmap_7x24 = histogram();
+    // clockScore = (2.6 * late) / (0.75 * 2600) = late / 750, exact for 2-decimal clockNight multiples like 0.40
+    const total = 2600;
+    const late = Math.round(clockNight * 750);
+    r.heatmap_7x24[0][2] = late;
+    r.heatmap_7x24[0][12] = total - late;
+    r.chat_style = { message_count: total, avg_chars: medianChars, median_chars: medianChars, short_share: shortShare, polite_share: sumP / total };
+    r.swear_count = Math.floor(sumR);
+    return persona(r, new Map(), { temperament: { sumR, sumP }, craftIntent });
+  };
+
+  // 近作息边界（clock≈0.46，margin≈0.08 < craft margin 0.106）：DBRA 应翻 NBRA，而非锁死 DBRF
+  const nearClock = mk({ clockNight: 0.46, medianChars: 33, shortShare: 0.336, sumR: 65, sumP: 32, craftIntent: [424, 318, 258] });
+  assert.equal(nearClock.primary_code, 'DBRA');
+  assert.equal(nearClock.secondary_code, 'NBRA');
+
+  // 近话量边界（prompting≈0.45，margin≈0.10 < craft margin 0.11）：DBRF 应翻 DVRF，而非锁死 DBRA
+  const nearPrompt = mk({ clockNight: 0.13, medianChars: 38, shortShare: 0.375, sumR: 80, sumP: 14, craftIntent: [330, 440, 230] });
+  assert.equal(nearPrompt.primary_code, 'DBRF');
+  assert.equal(nearPrompt.secondary_code, 'DVRF');
+
+  // 弱轴跳过：无战法意图（craft=[1/3,1/3,1/3] 标为 weak_axes）不应误把副型翻成战法
+  const weakCraft = mk({ clockNight: 0.40, medianChars: 20, shortShare: 0.9, sumR: 40, sumP: 0, craftIntent: [0, 0, 0] });
+  assert.ok(weakCraft.weak_axes?.includes('craft'));
+  assert.equal(weakCraft.primary_code, 'DBRA');
+  assert.equal(weakCraft.secondary_code, 'NBRA');
+
+  // 弱情绪轴跳过：sumR+sumP < 6（temper 接近 0.5 标弱）不应翻情绪轴，应改翻其余最小边距轴
+  const weakTemper = mk({ clockNight: 0.10, medianChars: 20, shortShare: 0.9, sumR: 2, sumP: 1, craftIntent: [52, 48, 0] });
+  assert.ok(weakTemper.weak_axes?.includes('temperament'));
+  assert.equal(weakTemper.primary_code, 'DBRA');
+  assert.equal(weakTemper.secondary_code, 'DBRF');
+
+  // 精确平局（clock === 0.40 与 prompting === 0.40，margin 均为 0.20）：按固定轴序 clock > prompting > temperament > craft
+  const exactTie = mk({ clockNight: 0.40, medianChars: 43.2, shortShare: 0.6, sumR: 40, sumP: 0, craftIntent: [80, 10, 10] });
+  assert.equal(exactTie.axis_scores.clock_night, 0.4);
+  assert.equal(exactTie.axis_scores.prompting_verbose, 0.4);
+  assert.equal(exactTie.primary_code, 'DBRA');
+  assert.equal(exactTie.secondary_code, 'NBRA');
+
+  // 严格不等但差值小于 1e-12：不得按平局处理（craft margin < clock margin -> 必须翻 craft，而非按轴序翻 clock）
+  {
+    const r = structuredClone(sample);
+    r.tool_usage.supported = false;
+    r.heatmap_7x24 = histogram();
+    // clock = (2.6 * 300) / (0.75 * 2600) = 0.4000000000000000222... -> margin = 0.2
+    // craft = [5999999999999, 4000000000001, 0] -> margin = 0.1999999999998 < 0.2 (diff = 2e-13 < 1e-12)
+    r.heatmap_7x24[0][2] = 300;
+    r.heatmap_7x24[0][12] = 2300;
+    r.chat_style = { message_count: 2600, avg_chars: 12, median_chars: 12, short_share: 1.0, polite_share: 0 };
+    r.swear_count = 50;
+    const strictNear = persona(r, new Map(), { temperament: { sumR: 50, sumP: 0 }, craftIntent: [5999999999999, 4000000000001, 0] });
+    assert.equal(strictNear.primary_code, 'DBRA');
+    assert.equal(strictNear.secondary_code, 'DBRF');
+  }
+
+  // craft 三方平局且为最小非弱边距：沿用 A > F > X（主 A，副 F）
+  const craft3Tie = mk({ clockNight: 0.0, medianChars: 12, shortShare: 1.0, sumR: 50, sumP: 0, craftIntent: [10, 10, 10] });
+  assert.equal(craft3Tie.primary_code, 'DBRA');
+  assert.equal(craft3Tie.secondary_code, 'DBRF');
+
+  // 确认主型、置信度、轴分与徽章相对原型距离公式完全不变
+  const primaryProto = catalog.personas.find(p => p.code === nearClock.primary_code);
+  const v = [nearClock.axis_scores.clock_night, nearClock.axis_scores.prompting_verbose, nearClock.axis_scores.temperament_roast,
+    nearClock.axis_scores.craft_a, nearClock.axis_scores.craft_f, nearClock.axis_scores.craft_x];
+  const d = Math.sqrt(primaryProto.prototype_vector.reduce((acc, pv, i) => acc + (pv - v[i]) ** 2 * (i < 3 ? 1 : 1 / 3), 0) / 4);
+  assert.equal(nearClock.confidence, +(0.68 + 0.31 * (1 - d)).toFixed(4));
+});
 test('craft 去 Bash/429 偏置、受限语义工具辅助不翻转显式胜者、零意图保持中性与平局顺序',()=>{
   const r=structuredClone(sample);
   r.tool_usage.supported=true;

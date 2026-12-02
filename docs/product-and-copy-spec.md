@@ -94,7 +94,7 @@
 ### 2. 最近邻匹配、Schema 映射与副人格
 - 6 维特征向量对应 `builder_persona.axis_scores` 字段：`[clock_night, prompting_verbose, temperament_roast, craft_a, craft_f, craft_x]`：
   - **主画像 `primary_code`**：由 4 轴判定得到精确 4 字母代码（如 `NBRF`），并计算该向量与主画像 `prototype_vector` 的余弦/距离匹配度 `confidence`（映射到 `0.68–0.99`）。真人有效发言 `< 15` 条时 `chat_style.sample_sufficient = false`，界面整卡替换为「真人样本不足」。
-  - **副人格 `secondary_code`（隐藏面）**：在剩余 23 个画像中计算加权欧氏距离最近的一个，作为「深夜/换档时的隐藏人格」展示。
+  - **副人格 `secondary_code`（隐藏面）**：按四轴到决策边界的最小边距选出最容易翻轴的 1 条轴（三个二分类轴取胜负支持差 `|2s - 1|`，`craft` 取 `第一名份额 - 第二名份额`，均落在 `[0, 1]`；优先跳过已标记在 `weak_axes` 中的弱轴，精确平局按 `clock > prompting > temperament > craft` 与 `A > F > X` 确定性破平），仅翻转该轴得到隐藏人格；`confidence` 继续按 `primary` 原型距离计算，旧报告与已存 JSON 保持原值兼容。
   - **10 枚稀有徽章 `badges[]`**（按以下优先级与确定性阈值触发，返回全部命中徽章）：
     1. `token_burner`：`total_tokens >= 10_000_000_000`（100 亿 Token）
     2. `flagship_loyalist`：`total_tokens > 0 && flagship_token_share >= 0.70`
