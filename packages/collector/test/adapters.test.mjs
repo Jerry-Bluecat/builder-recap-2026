@@ -956,6 +956,27 @@ test('Claude Code 跨会话 fork/克隆全局 ID 去重（顺序无关、含历�
     assert.equal(u1r.estimated_usd,u2r.estimated_usd);
     assert.equal(u1r.top_project_name,'a-repo');
 
+    // 回归：同量同拆分时原记录缺型号、fork 带型号，双向顺序均保留已知型号并正常计价（不落入 unpriced_tokens）
+    const noModelMid='msg_01ModelFallback00001';
+    for (const [origName, forkName] of [['a-orig-nm','z-fork-nm'],['z-orig-nm','a-fork-nm']]) {
+      const mb=sandbox(t);
+      mb.jsonl('.claude/projects/orig/'+origName+'.jsonl',[
+        {type:'assistant',sessionId:origName,cwd:'/tmp/nm-orig',timestamp:t1,entrypoint:'claude-desktop',
+          message:{id:noModelMid,role:'assistant',content:[{type:'text',text:'无型号'}],usage:{input_tokens:900000,output_tokens:100000}}}
+      ]);
+      mb.jsonl('.claude/projects/fork/'+forkName+'.jsonl',[
+        {type:'derived-from',v:1,sessionId:forkName,sessions:[{type:'claude_code_session',id:origName,via:'fork'}]},
+        {type:'assistant',sessionId:forkName,cwd:'/tmp/nm-fork',timestamp:t1,entrypoint:'claude-desktop',
+          message:{id:noModelMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'有型号'}],usage:{input_tokens:900000,output_tokens:100000}}}
+      ]);
+      const {report:mr,diagnostics:md}=await mb.report('UTC');
+      assert.equal(mr.observed_tokens,1000000);
+      assert.equal(mr.top_model,'Claude Opus 5.5');
+      assert.ok(mr.estimated_usd > 0);
+      assert.equal(md.unpriced_tokens,0);
+      assert.equal(mr.top_project_name,'nm-orig');
+    }
+
     // 回归：g0={x}, g1(derived g0)={x,y,z}, 无继承前缀={x,y} -> 仍保持 2 场且前缀不得抢走 y
     const gpBox=sandbox(t);
     const gx='msg_01G0G1Prefix00000001', gy='msg_01G0G1Prefix00000002', gz='msg_01G0G1Prefix00000003';

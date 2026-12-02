@@ -158,6 +158,7 @@ function uniqueEvents(events, derived = [], rawOwners = []) {
   };
   const unique = new Map();
   const bestUsage = new Map();
+  const bestModel = new Map();
   const claudeUserAliasTimes = new Map();
   for (const e of events) {
     const globalClaude = isGlobalClaudeId(e);
@@ -172,6 +173,12 @@ function uniqueEvents(events, derived = [], rawOwners = []) {
     if (e.kind === 'usage') {
       const curBest = bestUsage.get(key);
       if (!curBest || preferUsage(e, curBest)) bestUsage.set(key, e);
+      if (e.model) {
+        const curModel = bestModel.get(key);
+        if (!curModel || (e.session !== curModel.session && compareClaudeSession(e.session, curModel.session) < 0)) {
+          bestModel.set(key, { session: e.session, model: e.model });
+        }
+      }
     }
     const old = unique.get(key);
     if (!old) {
@@ -185,7 +192,7 @@ function uniqueEvents(events, derived = [], rawOwners = []) {
   for (const [key, best] of bestUsage) {
     const ownerRec = unique.get(key);
     if (!ownerRec) continue;
-    const model = ownerRec.model ?? best.model;
+    const model = ownerRec.model ?? best.model ?? bestModel.get(key)?.model;
     if (best.value !== ownerRec.value || model !== ownerRec.model) {
       unique.set(key, { ...ownerRec, value: best.value, ...(model ? { model } : {}) });
     }
