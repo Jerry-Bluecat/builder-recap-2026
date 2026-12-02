@@ -928,6 +928,65 @@ test('Claude Code 跨会话 fork/克隆全局 ID 去重（顺序无关、含历�
     const {report:cr}=await cycBox.report('UTC');
     assert.equal(cr.observed_tokens,55);
     assert.equal(cr.total_sessions,1);
+
+    // 回归：3 份记录共享 ID（A 50万、B/C 同为 100万但输入输出拆分不同），A,C,B 与 B,C,A 估价完全一致
+    const triUsageMid='msg_01TriUsageOrder00001';
+    const mkTri = order => {
+      const tb=sandbox(t);
+      const recs={
+        a:{file:'.claude/projects/a/a-orig.jsonl',rows:[
+          {type:'assistant',sessionId:'a-orig',cwd:'/tmp/a-repo',timestamp:t1,entrypoint:'claude-desktop',message:{id:triUsageMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'A'}],usage:{input_tokens:400000,output_tokens:100000}}},
+          {type:'assistant',sessionId:'a-orig',cwd:'/tmp/a-repo',timestamp:t2,entrypoint:'claude-desktop',message:{id:'msg_01TriUsageOrigOnly01',role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'A2'}],usage:{input_tokens:100,output_tokens:5}}}
+        ]},
+        b:{file:'.claude/projects/b/b-fork.jsonl',rows:[
+          {type:'derived-from',v:1,sessionId:'b-fork',sessions:[{type:'claude_code_session',id:'a-orig',via:'fork'}]},
+          {type:'assistant',sessionId:'b-fork',cwd:'/tmp/b-repo',timestamp:t1,entrypoint:'claude-desktop',message:{id:triUsageMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'B'}],usage:{input_tokens:900000,output_tokens:100000}}}
+        ]},
+        c:{file:'.claude/projects/c/c-fork.jsonl',rows:[
+          {type:'derived-from',v:1,sessionId:'c-fork',sessions:[{type:'claude_code_session',id:'a-orig',via:'fork'}]},
+          {type:'assistant',sessionId:'c-fork',cwd:'/tmp/c-repo',timestamp:t1,entrypoint:'claude-desktop',message:{id:triUsageMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'C'}],usage:{input_tokens:100000,output_tokens:900000}}}
+        ]}
+      };
+      for (const k of order) tb.jsonl(recs[k].file,recs[k].rows);
+      return tb.report('UTC');
+    };
+    const {report:u1r}=await mkTri(['a','c','b']);
+    const {report:u2r}=await mkTri(['b','c','a']);
+    assert.equal(u1r.observed_tokens,1000105);
+    assert.equal(u1r.estimated_usd,u2r.estimated_usd);
+    assert.equal(u1r.top_project_name,'a-repo');
+
+    // 回归：g0={x}, g1(derived g0)={x,y,z}, 无继承前缀={x,y} -> 仍保持 2 场且前缀不得抢走 y
+    const gpBox=sandbox(t);
+    const gx='msg_01G0G1Prefix00000001', gy='msg_01G0G1Prefix00000002', gz='msg_01G0G1Prefix00000003';
+    gpBox.jsonl('.claude/projects/p0/g0.jsonl',[
+      {type:'assistant',sessionId:'g0',cwd:'/tmp/g0',timestamp:t1,entrypoint:'claude-desktop',message:{id:gx,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'0'}],usage:{input_tokens:100,output_tokens:5}}}
+    ]);
+    gpBox.jsonl('.claude/projects/p1/g1.jsonl',[
+      {type:'derived-from',v:1,sessionId:'g1',sessions:[{type:'claude_code_session',id:'g0',via:'fork'}]},
+      {type:'assistant',sessionId:'g1',cwd:'/tmp/g1',timestamp:t1,entrypoint:'claude-desktop',message:{id:gx,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'0'}],usage:{input_tokens:100,output_tokens:5}}},
+      {type:'assistant',sessionId:'g1',cwd:'/tmp/g1',timestamp:t2,entrypoint:'claude-desktop',message:{id:gy,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'1'}],usage:{input_tokens:100,output_tokens:5}}},
+      {type:'assistant',sessionId:'g1',cwd:'/tmp/g1',timestamp:t3,entrypoint:'claude-desktop',message:{id:gz,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'2'}],usage:{input_tokens:100,output_tokens:5}}}
+    ]);
+    gpBox.jsonl('.claude/projects/px/prefix.jsonl',[
+      {type:'assistant',sessionId:'prefix',cwd:'/tmp/prefix',timestamp:t1,entrypoint:'claude-desktop',message:{id:gx,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'0'}],usage:{input_tokens:100,output_tokens:5}}},
+      {type:'assistant',sessionId:'prefix',cwd:'/tmp/prefix',timestamp:t2,entrypoint:'claude-desktop',message:{id:gy,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'1'}],usage:{input_tokens:100,output_tokens:5}}}
+    ]);
+    const {report:gpr}=await gpBox.report('UTC');
+    assert.equal(gpr.total_sessions,2);
+    assert.equal(gpr.observed_tokens,315);
+    assert.equal(gpr.top_project_name,'g1');
+
+    // 回归：首条回复前中止的零事件物理子线程，仍须排除其 history.jsonl 不计真人发言
+    const abortSub=sandbox(t);
+    abortSub.jsonl('.claude/projects/orig/p-main/subagents/agent-aborted.jsonl',[
+      {type:'user',sessionId:'agent-aborted',isSidechain:true,cwd:'/tmp/p-main',timestamp:t1,message:{role:'user',content:'子线程任务指令'}}
+    ]);
+    abortSub.jsonl('.claude/history.jsonl',[
+      {sessionId:'agent-aborted',timestamp:Date.parse(t1),display:'中止子线程历史不应记真人'}
+    ]);
+    const {report:asr}=await abortSub.report('UTC');
+    assert.equal(asr.chat_style.message_count,0);
   }
 });
 
@@ -947,10 +1006,11 @@ test('跨引擎交接剥离、CLI 探针与工单过滤（保留算力且不误�
     {timestamp:stamp,step_index:1,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>/plan 请独立出一份架构方案（只出方案，不写代码）</USER_REQUEST>'}},
     {timestamp:stamp,step_index:2,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>先读 work/demo/common.md，全部照做。再读本单。</USER_REQUEST>'}},
     {timestamp:stamp,step_index:3,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>Only reply with three reasons why this change helps</USER_REQUEST>'}},
-    {timestamp:stamp,step_index:4,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>/plan 只读审查这个实现</USER_REQUEST>'}},
-    {timestamp:stamp,step_index:5,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>【任务单】请检查我刚改的按钮</USER_REQUEST>'}},
-    {timestamp:stamp,step_index:6,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>请独立出一份方案看看</USER_REQUEST>'}},
-    {timestamp:stamp,step_index:7,step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'行',input_tokens:40,output_tokens:10}}
+    {timestamp:stamp,step_index:4,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>Only return CSV files changed yesterday</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:5,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>/plan 只读审查这个实现</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:6,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>【任务单】请检查我刚改的按钮</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:7,step:{type:'USER_INPUT',source:'USER_EXPLICIT',content:'<USER_REQUEST>请独立出一份方案看看</USER_REQUEST>'}},
+    {timestamp:stamp,step_index:8,step:{type:'PLANNER_RESPONSE',source:'MODEL',model:'gemini-4-pro',content:'行',input_tokens:40,output_tokens:10}}
   ]);
   // 3. DSH CLI 前端工单 + 连通性探针 + 真人提问（保留全部 token，仅真人提问计入 chat_style）
   box.write('.dsh/sessions/p/s1/session.v4.jsonl.zstd',Buffer.concat([
@@ -963,7 +1023,7 @@ test('跨引擎交接剥离、CLI 探针与工单过滤（保留算力且不误�
   ]));
 
   const {report:r,diagnostics:d}=await box.report('UTC');
-  assert.equal(r.chat_style.message_count,8); // 2 handoff-session human + 5 cli-a2a human + 1 dsh human
+  assert.equal(r.chat_style.message_count,9); // 2 handoff-session human + 6 cli-a2a human + 1 dsh human
   assert.equal(r.observed_tokens,40+50+30);
   assert.equal(d.filtered_user_messages.shell_or_meta,1);
   assert.equal(d.filtered_user_messages.a2a_or_automation,5);

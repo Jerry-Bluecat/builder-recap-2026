@@ -31,7 +31,7 @@ function isGlobalClaudeId(e) {
   return false;
 }
 
-function uniqueEvents(events, derived = []) {
+function uniqueEvents(events, derived = [], rawOwners = []) {
   const claudeAncestors = new Map();
   const referencedAncestors = new Set();
   for (const [child, ancestor] of derived) {
@@ -68,6 +68,9 @@ function uniqueEvents(events, derived = []) {
 
   // Preserve Claude physical subagent -> root parent links before deduplication.
   const claudeDirectOwner = new Map();
+  for (const [agent, sid, owner] of rawOwners) {
+    if (agent === 'claude-code' && sid && owner && sid !== owner) claudeDirectOwner.set(sid, owner);
+  }
   for (const e of events) {
     if (e.agent === 'claude-code' && e.owner && e.owner !== e.session) {
       claudeDirectOwner.set(e.session, e.owner);
@@ -110,16 +113,21 @@ function uniqueEvents(events, derived = []) {
   }
 
   // Per-session scalar rank tuple (independent of comparison partner or scan order -> strict total order).
+  // Real sessions (unique events, referenced ancestors, or owned physical subagents) always outrank unreferenced pure copies.
   const claudeRankKey = sid => {
     const root = resolveClaudeRoot(sid);
     const hasUnique = claudeRootHasUnique.get(root) ?? false;
+    const isReferenced = referencedAncestors.has(root);
+    const isOwnedSub = claudeDirectOwner.has(sid);
+    const isUnreferencedPureCopy = !hasUnique && !isReferenced && !isOwnedSub;
     const distinctCount = claudeRootKeys.get(root)?.size ?? 0;
     return [
+      isUnreferencedPureCopy ? 1 : 0,
       sessionDepth(root),
-      referencedAncestors.has(root) ? 0 : 1,
+      (isReferenced || isOwnedSub) ? 0 : 1,
       hasUnique ? 0 : 1,
       hasUnique ? 0 : -distinctCount,
-      claudeDirectOwner.has(sid) ? 0 : 1,
+      isOwnedSub ? 0 : 1,
       claudeRootMaxAt.get(root) ?? Number.MAX_SAFE_INTEGER,
       String(sid)
     ];
@@ -139,7 +147,17 @@ function uniqueEvents(events, derived = []) {
     }
     return false;
   };
+  const preferUsage = (cand, cur) => {
+    if (cand.value.total !== cur.value.total) return cand.value.total > cur.value.total;
+    if (cand.session !== cur.session) {
+      const cmp = compareClaudeSession(cand.session, cur.session);
+      if (cmp !== 0) return cmp < 0;
+    }
+    if (cand.value.output !== cur.value.output) return cand.value.output < cur.value.output;
+    return cand.at < cur.at;
+  };
   const unique = new Map();
+  const bestUsage = new Map();
   const claudeUserAliasTimes = new Map();
   for (const e of events) {
     const globalClaude = isGlobalClaudeId(e);
@@ -151,21 +169,25 @@ function uniqueEvents(events, derived = []) {
       const bySession = claudeUserAliasTimes.get(key);
       if (!bySession.has(e.session)) bySession.set(e.session, e.at);
     }
+    if (e.kind === 'usage') {
+      const curBest = bestUsage.get(key);
+      if (!curBest || preferUsage(e, curBest)) bestUsage.set(key, e);
+    }
     const old = unique.get(key);
     if (!old) {
       unique.set(key,e);
     } else if (e.session === old.session) {
-      if ((old.history && !e.history) || (e.kind==='usage' && e.value.total>old.value.total)) unique.set(key,e);
-    } else {
-      const winner = preferOwner(e,old) ? e : old;
-      const other = winner === e ? old : e;
-      if (e.kind === 'usage') {
-        const bestVal = winner.value.total >= other.value.total ? winner.value : other.value;
-        const model = winner.model ?? other.model;
-        unique.set(key, bestVal === winner.value && model === winner.model ? winner : { ...winner, value: bestVal, ...(model ? { model } : {}) });
-      } else if (winner !== old) {
-        unique.set(key,winner);
-      }
+      if (old.history && !e.history) unique.set(key,e);
+    } else if (preferOwner(e,old)) {
+      unique.set(key,e);
+    }
+  }
+  for (const [key, best] of bestUsage) {
+    const ownerRec = unique.get(key);
+    if (!ownerRec) continue;
+    const model = ownerRec.model ?? best.model;
+    if (best.value !== ownerRec.value || model !== ownerRec.model) {
+      unique.set(key, { ...ownerRec, value: best.value, ...(model ? { model } : {}) });
     }
   }
   const timeline = [...unique.values()].sort((a,b)=>a.at-b.at);
@@ -292,7 +314,10 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
   const local = localClock(timezone);
   const owners = new Map(), sessionProjects = new Map(), autoPhysical = new Map();
   const key = (agent,session)=>JSON.stringify([agent,session]);
-  // Collect physical thread metadata from raw events before dedup so subagent owners/sources survive shared-event eviction.
+  // Collect physical thread metadata from raw events & adapter owner links before dedup so subagent owners survive even with zero events.
+  for (const [agent, sid, owner] of scan.owners ?? []) {
+    if (agent && sid && owner && sid !== owner) owners.set(key(agent,sid),key(agent,owner));
+  }
   for (const e of scan.events) {
     const physical = key(e.agent,e.session);
     if (e.owner && e.owner !== e.session) owners.set(physical,key(e.agent,e.owner));
@@ -305,7 +330,7 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
       }
     }
   }
-  const events = uniqueEvents(scan.events, scan.derived);
+  const events = uniqueEvents(scan.events, scan.derived, scan.owners);
   for (const e of events) {
     const physical = key(e.agent,e.session);
     if (e.owner && e.owner !== e.session) owners.set(physical,key(e.agent,e.owner));

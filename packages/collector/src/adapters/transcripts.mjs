@@ -50,6 +50,10 @@ export async function chatLog(file, ctx) {
     if (ctx.agent === 'claude-code') {
       fallbackTime ??= instant(time);
       const epSession = row.sessionId ?? row.session_id ?? row.id ?? ctx.session;
+      if (ctx.owner && epSession && epSession !== ctx.owner) {
+        if (!ctx.owners) ctx.owners = [];
+        ctx.owners.push([ctx.agent, epSession, ctx.owner]);
+      }
       if (typeof row.entrypoint === 'string') {
         if (/^(?:cron|auto|scheduled|background)/i.test(row.entrypoint)) markSessionSource(ctx, { automated: true, confidence: 3, source: row.entrypoint }, epSession);
         else if (/^(?:sdk|headless|batch)/i.test(row.entrypoint)) markSessionSource(ctx, { automated: true, confidence: 2, source: row.entrypoint }, epSession);
