@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Act, I } from '../components/Act';
 import { BadgeIcon, Emblem } from '../components/Svg';
 import { catalog, isLowSample, personaOf } from '../lib/data';
+import { visiblePlaystyle } from '../lib/draft';
 import { useInView } from '../lib/hooks';
 import { PLAYSTYLE } from '../lib/labels';
 import type { Persona as P, PersonaDetail, Report } from '../lib/types';
@@ -14,7 +15,7 @@ const AXES = [
 ] as const;
 const pole = (axis: string, l: string) => POLES[axis].poles[l] as { name: string; short: string; en: string };
 
-export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
+export function Persona({ r, detail, hideAutomation = false }: { r: Report; detail: PersonaDetail; hideAutomation?: boolean }) {
   const [ref, seen] = useInView<HTMLDivElement>(0.3);
   const [flip, setFlip] = useState(false);
   const bp = r.builder_persona;
@@ -22,11 +23,12 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const conf = Math.round(bp.confidence * 100);
   const insufficient = isLowSample(r);
-  const playstyle = bp.playstyle ? PLAYSTYLE[bp.playstyle] : null;
+  const psId = visiblePlaystyle(r, hideAutomation);
+  const playstyle = psId ? PLAYSTYLE[psId] : null;
   const weak = new Set(bp.weak_axes ?? []);
 
   if (insufficient) {
-    const auto = r.automation;
+    const auto = hideAutomation ? undefined : r.automation;
     return (
       <Act n={7} title={<>确诊暂缓：<span className="mark">真人样本不足</span></>} kicker="24 型人格只依据你的真人互动计算。当前真人发言太少，暂不硬贴确诊单。" className="persona-act">
         <div className="persona-insufficient rv" style={I(1)} ref={ref}>

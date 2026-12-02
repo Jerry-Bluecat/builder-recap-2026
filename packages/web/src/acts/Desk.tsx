@@ -14,7 +14,13 @@ import { siteBase } from '../lib/router';
 import type { Draft, PersonaDetail, PrivacyPrefs, Report, SharedView, Visibility } from '../lib/types';
 
 const len = (s: string) => [...s].length;
-type Mode = { kind: 'local' } | { kind: 'manage'; id: string; token: string; onSaved: (v: SharedView) => void; onDeleted: () => void };
+const DEFAULT_SLOT_CAPTIONS: Record<string, string> = {
+  peak: '到了这个点，你的发送键就没歇过',
+  deep_night: '床头灯还亮着，终端又陪你熬过一轮',
+  weekend_burst: '日历说该放假，你跟终端商量再来一轮',
+  workday_sprint: '这时候的发送键，比工位闹钟还准时',
+};
+type Mode = { kind: 'local' } | { kind: 'manage'; id: string; token: string; onSaved: (v: SharedView, sent: Draft) => void; onDeleted: () => void };
 
 export function Desk({ draft, setDraft, original, detail, mode }: {
   draft: Draft; setDraft: (d: Draft) => void; original: Report; detail: PersonaDetail; mode: Mode;
@@ -46,10 +52,15 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
 
   const strictMask = () => {
     const next = structuredClone(draft);
+    next.display_name = '';
     next.report.top_project_name = null;
     delete next.report.top_projects;
     delete next.report.chat_style.bubbles;
-    next.report.heatmap_stories.forEach(s => delete s.quote);
+    delete next.report.chat_style.summary;
+    next.report.heatmap_stories.forEach(s => {
+      delete s.quote;
+      if (DEFAULT_SLOT_CAPTIONS[s.slot_type]) s.caption = DEFAULT_SLOT_CAPTIONS[s.slot_type];
+    });
     next.prefs = { ...resolvePrefs(next.prefs), hideUsd: true, hideEasterEgg: hasEgg, hideAutomation: hasAuto };
     setDraft(next);
   };
@@ -118,7 +129,7 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
             <input aria-label="展示昵称" value={draft.display_name} maxLength={64} placeholder="匿名 Builder" onChange={e => setDraft({ ...draft, display_name: e.target.value })} />
           </Field>
 
-          <Project draft={draft} original={original} upd={upd} err={errors.project} />
+          <Project draft={draft} original={original} upd={upd} err={errors.project} isManage={mode.kind === 'manage'} />
 
           {/* Privacy & display switches for new v1.1.0 content */}
           <Field
@@ -132,7 +143,7 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
                 checked={prefs.hideUsd}
                 onChange={v => updPrefs({ hideUsd: v })}
                 title="隐藏等值账单（$）"
-                desc={`遮住 ${usd(r.estimated_usd)} 标价，保留 Token 与旗舰占比`}
+                desc={prefs.hideUsd ? '已隐藏等值标价，仅保留 Token 与旗舰占比' : `遮住 ${usd(r.estimated_usd)} 标价，保留 Token 与旗舰占比`}
               />
               {hasEgg && (
                 <ToggleCard
@@ -296,17 +307,17 @@ function Field({ label, hint, err, children }: { label: string; hint?: string; e
   );
 }
 
-function Project({ draft, original, upd, err }: { draft: Draft; original: Report; upd: (fn: (r: Report) => void) => void; err?: string }) {
+function Project({ draft, original, upd, err, isManage }: { draft: Draft; original: Report; upd: (fn: (r: Report) => void) => void; err?: string; isManage: boolean }) {
   const cur = draft.report.top_project_name, orig = original.top_project_name;
   const mode = cur === null ? 'hide' : cur === orig ? 'orig' : 'custom';
   const [custom, setCustom] = useState(mode === 'custom' ? cur! : '某个不能说的项目');
   const origSubs = (original.top_projects ?? []).slice(1, 5);
   const curSubs = cur === null ? [] : (draft.report.top_projects ?? []).slice(1, 5);
 
-  const applyPrimary = (x: Report, name: string) => {
+  const applyPrimary = (x: Report, name: string, collapseSubs: boolean) => {
     x.top_project_name = name;
     if (original.top_projects?.length) {
-      const existingSubs = (x.top_projects ?? []).slice(1);
+      const existingSubs = collapseSubs ? [] : (x.top_projects ?? []).slice(1);
       x.top_projects = [{ ...original.top_projects[0], name }, ...existingSubs];
     } else {
       delete x.top_projects;
@@ -314,24 +325,34 @@ function Project({ draft, original, upd, err }: { draft: Draft; original: Report
   };
 
   return (
-    <Field label="项目名打码" hint="主战项目与 Top 2–5 副项目都可能暴露公司或客户，可分别改代号或隐藏" err={err}>
+    <Field
+      label="项目名打码"
+      hint={isManage
+        ? '在线保存时，主项目换代号会自动收起副项目榜、隐藏会清空榜单；副项目逐项编辑仅用于本机导出'
+        : '主战项目与 Top 2–5 副项目都可能暴露公司或客户，可分别改代号或隐藏'}
+      err={err}
+    >
       <div className="seg">
         {orig !== null && <button className={mode === 'orig' ? 'on' : ''} onClick={() => upd(x => {
-          x.top_project_name = orig;
-          if (original.top_projects) x.top_projects = structuredClone(original.top_projects);
-          else delete x.top_projects;
+          if (isManage) {
+            x.top_project_name = orig;
+            if (original.top_projects) x.top_projects = structuredClone(original.top_projects);
+            else delete x.top_projects;
+          } else {
+            applyPrimary(x, orig, false);
+          }
         })}>用原名</button>}
-        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => applyPrimary(x, custom || '某个不能说的项目'))}>换代号</button>
+        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => applyPrimary(x, custom || '某个不能说的项目', isManage || mode === 'orig'))}>换代号</button>
         <button className={mode === 'hide' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = null; delete x.top_projects; })}>隐藏全部</button>
       </div>
-      {mode === 'custom' && <input aria-label="主战项目代号" value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => applyPrimary(x, e.target.value)); }} />}
+      {mode === 'custom' && <input aria-label="主战项目代号" value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => applyPrimary(x, e.target.value, isManage)); }} />}
       {mode === 'orig' && <span className="field-v serif">{orig}</span>}
       {mode === 'hide' && <span className="field-v"><span className="redact-bar">██████</span> 已全部打码</span>}
 
-      {mode !== 'hide' && origSubs.length > 0 && (
+      {!isManage && mode !== 'hide' && origSubs.length > 0 && (
         <div className="subproj-box">
           <div className="subproj-head">
-            <span className="mono">Top 2–{1 + origSubs.length} 副项目（{curSubs.length ? `露出 ${curSubs.length} 个` : '已全部隐藏'}）</span>
+            <span className="mono">其余重点副项目（{curSubs.length ? `可见 ${curSubs.length} 个` : '已全部隐藏'}）</span>
             {curSubs.length > 0 ? (
               <button type="button" className="fold-act mono" onClick={() => upd(x => {
                 if (x.top_projects?.length) x.top_projects = [x.top_projects[0]];
@@ -348,15 +369,15 @@ function Project({ draft, original, upd, err }: { draft: Draft; original: Report
             <div className="subproj-list">
               {curSubs.map((p, idx) => (
                 <div key={idx} className="be-row">
-                  <span className="sp-rank mono">#{idx + 2}</span>
+                  <span className="sp-rank mono">副{idx + 1}</span>
                   <input
-                    aria-label={`副项目 #${idx + 2}`}
+                    aria-label={`可见副项目 ${idx + 1}`}
                     value={p.name}
                     maxLength={40}
                     onChange={e => upd(x => { if (x.top_projects?.[idx + 1]) x.top_projects[idx + 1].name = e.target.value; })}
                   />
                   <span className="sp-share mono">{pct(p.share)}</span>
-                  <button className="x" aria-label={`隐藏副项目 #${idx + 2}`} onClick={() => upd(x => {
+                  <button className="x" aria-label={`隐藏副项目 ${idx + 1}`} onClick={() => upd(x => {
                     if (x.top_projects) x.top_projects.splice(idx + 1, 1);
                   })}>×</button>
                 </div>
@@ -400,7 +421,12 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
         if (dead) return URL.revokeObjectURL(u);
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = u; setUrl(u);
-      } catch { /* preview is best-effort */ }
+      } catch {
+        if (!dead) {
+          if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+          setUrl(null);
+        }
+      }
     }, 320);
     return () => { dead = true; clearTimeout(t); };
   }, [draft, detail, ok]);
@@ -425,19 +451,24 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
     toast((await copyText(text)) ? '脱敏文字战报已复制' : '复制失败，请检查剪贴板权限', false);
   }
 
-  function downloadRedactedJson() {
+  function downloadBackupJson() {
     try {
       const clean = validateReport(structuredClone(draft.report));
       const blob = new Blob([JSON.stringify(clean, null, 2) + '\n'], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
-      const a = Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${clean.year}-redacted.json` });
+      const a = Object.assign(document.createElement('a'), { href: u, download: `builder-recap-${clean.year}-backup.json` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(u), 3000);
-      toast('打码后 JSON 已下载，下次可直接拖回首页');
+      toast('报告备份 JSON 已下载，下次可直接拖回首页');
     } catch {
       toast('请先修好左侧标红字段', true);
     }
   }
+
+  const backupRetained: string[] = [];
+  if (prefs.hideUsd) backupRetained.push('等值估价');
+  if (prefs.hideEasterEgg) backupRetained.push('报告时区与热力图');
+  if (prefs.hideAutomation && r.automation) backupRetained.push('后台统计');
 
   return (
     <div className="exporter">
@@ -481,8 +512,12 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
 
       <div className="exp-sub-acts">
         <button type="button" className="btn ghost sm" disabled={!ok} onClick={copySummary}>复制文字战报</button>
-        <button type="button" className="btn ghost sm" disabled={!ok} onClick={downloadRedactedJson}>下载打码 JSON</button>
+        <button type="button" className="btn ghost sm" disabled={!ok} onClick={downloadBackupJson}>下载报告备份</button>
       </div>
+      <p className="exp-backup-note">
+        备份 JSON 保留当前项目名、口头禅、评语与批注，同时包含原始估价、时区、热力图及原有后台统计以便再次导入
+        {backupRetained.length > 0 ? `（当前页面已隐藏的${backupRetained.join('、')}仍会随备份保存；对外分享请发 PNG 或文字战报）` : '；对外打码分享请发 PNG 或文字战报'}。
+      </p>
 
       <p className="exp-star">
         觉得好玩？欢迎去{' '}
@@ -526,13 +561,14 @@ function ManagePanel({ draft, setDraft, ok, mode }: { draft: Draft; setDraft: (d
   const [del, setDel] = useState(false);
   async function save() {
     setBusy(true);
+    const sent = draft;
     try {
-      const r = draft.report;
+      const r = sent.report;
       const v = await patchReport(mode.id, mode.token, {
-        display_name: draft.display_name.trim() || null, visibility: draft.visibility, top_project_name: r.top_project_name,
+        display_name: sent.display_name.trim() || null, visibility: sent.visibility, top_project_name: r.top_project_name,
         chat_style: { bubbles: r.chat_style.bubbles ?? null, summary: r.chat_style.summary ?? null }, heatmap_stories: r.heatmap_stories,
       });
-      mode.onSaved(v); toast('已保存，分享页同步更新');
+      mode.onSaved(v, sent); toast('已保存昵称、主项目与语录设置，分享页同步更新');
     } catch (e) { toast((e as Error).message, true); }
     finally { setBusy(false); }
   }

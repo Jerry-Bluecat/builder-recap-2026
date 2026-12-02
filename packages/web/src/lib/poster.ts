@@ -1,6 +1,6 @@
 import { badgeSVG, badgeURL, emblemSVG, stickerURL, svgURL } from './emblem';
 import { catalog, isLowSample, personaOf } from './data';
-import { resolvePrefs } from './draft';
+import { resolvePrefs, visiblePlaystyle } from './draft';
 import { certNo, cnText, int, pct, usd } from './format';
 import { detectNaEasterEgg, heatColor } from './heat';
 import { DAYS, hh, INTENT, MODEL_ARCHETYPE, modelDisplayName, PLAYSTYLE, slotLabel, STACK_PATTERN } from './labels';
@@ -34,11 +34,22 @@ async function ensureFonts(texts: string[]) {
 function wrap(ctx: Ctx, text: string, max: number): string[] {
   const tokens = text.match(/[A-Za-z0-9_.\-%$@/:<>]+|\s+|./gu) ?? [];
   const lines: string[] = []; let cur = '';
+  const pushOversize = (tok: string) => {
+    for (const ch of [...tok]) {
+      if (ctx.measureText(cur + ch).width > max && cur) { lines.push(cur); cur = ch; }
+      else cur += ch;
+    }
+  };
   for (const t of tokens) {
     const next = cur + t;
-    if (ctx.measureText(next).width > max && cur.trim()) {
-      if (/^[，。！？、；：」』）》,.!?]$/.test(t)) { lines.push(next); cur = ''; continue; }
-      lines.push(cur); cur = t.trimStart();
+    if (ctx.measureText(next).width > max) {
+      if (cur.trim()) {
+        if (/^[，。！？、；：」』）》,.!?]$/.test(t)) { lines.push(next); cur = ''; continue; }
+        lines.push(cur); cur = '';
+      }
+      const trimmed = t.trimStart();
+      if (ctx.measureText(trimmed).width > max) pushOversize(trimmed);
+      else cur = trimmed;
     } else cur = next;
   }
   if (cur.trim()) lines.push(cur);
@@ -301,17 +312,24 @@ function campDivisionBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): 
   if (stackTitle) text(ctx, stackTitle, W - PAD, y + 26, f(700, 20, SERIF), C.lime, 'right');
   y += 42;
 
-  // Full-width proportional stacked bar across INNER
-  const barGap = 4;
-  const barWs = allocateWidths(camps.map(c => Math.max(0.005, c.token_share)), INNER, barGap, 18);
-  let bx = PAD;
-  camps.forEach((c, i) => {
-    const meta = MODEL_ARCHETYPE[c.camp];
-    rr(ctx, bx, y, barWs[i], 18, 6);
-    ctx.fillStyle = meta.color;
-    ctx.fill();
-    bx += barWs[i] + barGap;
-  });
+  // Full-width proportional stacked bar against true 100% denominator (uncovered remainder stays gray; zero-token camps omit segment)
+  rr(ctx, PAD, y, INNER, 18, 6); ctx.fillStyle = C.ink4; ctx.fill();
+  const posCamps = camps.filter(c => c.token_share > 0);
+  if (posCamps.length) {
+    const sumShare = posCamps.reduce((s, c) => s + c.token_share, 0);
+    const denom = Math.max(1, sumShare);
+    const coveredW = INNER * Math.min(1, sumShare / denom);
+    const barGap = 3;
+    const barWs = allocateWidths(posCamps.map(c => c.token_share), coveredW, barGap, 8);
+    let bx = PAD;
+    posCamps.forEach((c, i) => {
+      const meta = MODEL_ARCHETYPE[c.camp];
+      rr(ctx, bx, y, barWs[i], 18, 6);
+      ctx.fillStyle = meta.color;
+      ctx.fill();
+      bx += barWs[i] + barGap;
+    });
+  }
   y += 30;
 
   // Adaptive grid: 2 -> 2 cols, 3 -> 3 cols, 4 -> 2 cols (always 100% filled rows!)
@@ -344,7 +362,9 @@ function campDivisionBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): 
     // Dual micro bars (token share + human interaction share)
     const trackW = cw - 36;
     rr(ctx, x + 18, yy + 48, trackW, 7, 4); ctx.fillStyle = C.ink4; ctx.fill();
-    rr(ctx, x + 18, yy + 48, Math.max(8, trackW * Math.min(1, c.token_share)), 7, 4); ctx.fillStyle = meta.color; ctx.fill();
+    if (c.token_share > 0) {
+      rr(ctx, x + 18, yy + 48, Math.max(6, trackW * Math.min(1, c.token_share)), 7, 4); ctx.fillStyle = meta.color; ctx.fill();
+    }
     if (mShare > 0) {
       rr(ctx, x + 18, yy + 60, trackW, 5, 3); ctx.fillStyle = C.ink4; ctx.fill();
       rr(ctx, x + 18, yy + 60, Math.max(8, trackW * Math.min(1, mShare)), 5, 3); ctx.fillStyle = C.lime; ctx.fill();
@@ -426,7 +446,11 @@ function memeAlertsBlock(ctx: Ctx, memes: MemeAlertCard[], prefs: PrivacyPrefs, 
     const cw = (INNER - gap) / 2;
     const bodyFont = f(500, 16, SANS);
     ctx.font = bodyFont;
-    const wrapped = pair.map(m => wrap(ctx, m.posterLine, cw - 36).slice(0, 2));
+    const wrapped = pair.map(m => {
+      const lines = wrap(ctx, m.posterLine, cw - 36);
+      if (lines.length <= 2) return lines;
+      return [lines[0], fitText(ctx, lines.slice(1).join(''), cw - 36, bodyFont)];
+    });
     const maxLines = Math.max(...wrapped.map(w => w.length), 1);
     const cardH = 80 + maxLines * 24 + 16;
 
@@ -582,7 +606,8 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
   const r = d.report, p = detail.primary;
   const prefs = resolvePrefs(d.prefs);
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
-  const playstyle = r.builder_persona.playstyle ? PLAYSTYLE[r.builder_persona.playstyle] : null;
+  const playstyleId = visiblePlaystyle(r, prefs.hideAutomation);
+  const playstyle = playstyleId ? PLAYSTYLE[playstyleId] : null;
   const memes = selectMemeAlerts(r, { hideAutomation: prefs.hideAutomation });
   const stackTitle = r.model_insights?.stack_pattern ? STACK_PATTERN[r.model_insights.stack_pattern]?.title ?? '' : '';
   await ensureFonts([
@@ -591,7 +616,7 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
     ...(r.chat_style.bubbles ?? []), r.chat_style.summary ?? '', ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
     r.top_project_name ?? '', ...(r.top_projects ?? []).map(x => x.name), r.swear_top_word ?? '', d.display_name,
     ...detail.badges.map(b => b.name),
-    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报模型阵营分工后台自动化与门禁分账其余重点坑算力互动线程触发任务防线敲门中断停跑',
+    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报模型阵营分工后台自动化与门禁分账可见副项目算力互动线程触发任务防线敲门中断停跑',
   ]);
 
   const paint = async (ctx: Ctx) => {
@@ -691,7 +716,7 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(PAD + 28, divY); ctx.lineTo(W - PAD - 28, divY); ctx.stroke();
       ctx.restore();
-      const subLine = '其余重点坑：' + subProjs.map((sp, idx) => `#${idx + 2} ${sp.name} (${sharePct(sp.share)})`).join('  ·  ');
+      const subLine = '可见副项目：' + subProjs.map(sp => `${sp.name} (${sharePct(sp.share)})`).join('  ·  ');
       const subFont = f(500, 14, MONO);
       text(ctx, fitText(ctx, subLine, INNER - 56, subFont), PAD + 28, divY + 28, subFont, C.paper2);
     }

@@ -141,7 +141,7 @@ export function Arsenal({ r, hideAutomation = false }: { r: Report; hideAutomati
             </div>
             <div className="proj-split-leg mono">
               <span><i className="s1" />主战坑 {pct(top1Share)}</span>
-              {otherTopShare > 0 && <span><i className="s2" />Top 2–{1 + otherProjs.length} {pct(otherTopShare)}</span>}
+              {otherTopShare > 0 && <span><i className="s2" />可见副项目 {pct(otherTopShare)}</span>}
               {restCount > 0 && <span><i className="s3" />其余 {int(restCount)} 坑 {pct(restShare)}</span>}
             </div>
             <p className="proj-note">{projComment}</p>
@@ -149,12 +149,12 @@ export function Arsenal({ r, hideAutomation = false }: { r: Report; hideAutomati
 
           {otherProjs.length > 0 && (
             <div className="proj-sub">
-              <span className="tag">其余重点填坑榜 · Top 2–{1 + otherProjs.length}</span>
+              <span className="tag">其余重点填坑 · 可见 {otherProjs.length} 个</span>
               <ol className="proj-list">
                 {otherProjs.map((p, idx) => (
                   <li key={p.name + idx}>
-                    <span className="pl-rank mono">#{idx + 2}</span>
-                    <b className={hidden ? 'pl-redacted' : ''}>{hidden ? `项目 #${idx + 2}（已打码）` : p.name}</b>
+                    <span className="pl-rank mono">副{idx + 1}</span>
+                    <b className={hidden ? 'pl-redacted' : ''}>{hidden ? `副项目 ${idx + 1}（已打码）` : p.name}</b>
                     <span className="mono pl-pct">{pct(p.share)}</span>
                     <span className="pl-bar"><i style={{ width: run ? Math.max(4, (p.share / Math.max(0.01, top1Share)) * 100) + '%' : 0, transitionDelay: idx * 70 + 'ms' }} /></span>
                     <span className="mono pl-meta">{cnText(p.tokens)} · {int(p.sessions)} 场 · {p.days} 天</span>

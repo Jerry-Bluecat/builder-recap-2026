@@ -36,7 +36,7 @@ export function Vibes({ r, hideAutomation = false }: { r: Report; hideAutomation
 
       <div className="vibe-cards">
         <Swear r={r} />
-        <Merit r={r} />
+        <Merit r={r} hideAutomation={hideAutomation} />
         <Throttle r={r} />
       </div>
 
@@ -91,11 +91,12 @@ function Swear({ r }: { r: Report }) {
   );
 }
 
-function Merit({ r }: { r: Report }) {
+function Merit({ r, hideAutomation = false }: { r: Report; hideAutomation?: boolean }) {
   const [plus, setPlus] = useState<number[]>([]);
   const [extra, setExtra] = useState(0);
   const water = r.vibe_notes?.polite_water_count ?? 0;
-  const waterTop = r.vibe_notes?.polite_water_top ?? null;
+  const rawWaterTop = r.vibe_notes?.polite_water_top ?? null;
+  const waterTop = hideAutomation && rawWaterTop && /后台|自动/.test(rawWaterTop) ? null : rawWaterTop;
   function knock() {
     const id = Date.now() + Math.random();
     setExtra(x => x + 1);

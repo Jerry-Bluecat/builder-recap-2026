@@ -7,7 +7,7 @@ import { Emblem } from './components/Svg';
 import { ToastHost, useToast } from './components/ui';
 import { ApiError, getReport, tokens } from './lib/api';
 import { isLowSample, localPersonaDetail, sampleReport } from './lib/data';
-import { copyText, decodeHash, newDraft, session } from './lib/draft';
+import { copyText, decodeHash, DEFAULT_PREFS, newDraft, session } from './lib/draft';
 import { navigate, usePath, withBase } from './lib/router';
 import type { Draft, Report, SharedView } from './lib/types';
 import { renderLong, toBlob } from './lib/poster';
@@ -101,7 +101,14 @@ function SharedReport({ id }: { id: string }) {
       actions={owner && !editing ? <button className="btn ghost sm" onClick={() => { setEditing(true); setTimeout(() => location.hash = '#act-8', 30); }}>编辑脱敏信息</button> : null}
       act8={owner && editing ? (
         <Desk draft={draft} setDraft={setDraft} original={view.report} detail={view.persona_detail}
-          mode={{ kind: 'manage', id, token: token!, onSaved: v => { setView(v); setDraft(fromView(v)); },
+          mode={{ kind: 'manage', id, token: token!, onSaved: (v, sent) => {
+              setView(v);
+              setDraft(prev => {
+                const keepPrefs = prev?.prefs ?? { ...DEFAULT_PREFS };
+                if (prev && prev !== sent) return prev;
+                return { ...fromView(v), prefs: keepPrefs };
+              });
+            },
             onDeleted: () => { setToken(null); toast('已彻底删除'); navigate('/'); } }} />
       ) : (
         <ShareAct draft={draft} view={view} owner={owner} onEdit={() => setEditing(true)} />
@@ -109,7 +116,7 @@ function SharedReport({ id }: { id: string }) {
     />
   );
 }
-const fromView = (v: SharedView): Draft => ({ report: structuredClone(v.report), display_name: v.display_name ?? '', visibility: v.visibility });
+const fromView = (v: SharedView): Draft => ({ report: structuredClone(v.report), display_name: v.display_name ?? '', visibility: v.visibility, prefs: { ...DEFAULT_PREFS } });
 
 function ShareAct({ draft, view, owner, onEdit }: { draft: Draft; view: SharedView; owner: boolean; onEdit: () => void }) {
   const toast = useToast();

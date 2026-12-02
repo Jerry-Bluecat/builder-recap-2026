@@ -33,7 +33,7 @@ export function Story({ draft, detail, banner, act8, actions }: {
         <Vibes r={r} hideAutomation={prefs.hideAutomation} />
         <Danmaku r={r} />
         <Arsenal r={r} hideAutomation={prefs.hideAutomation} />
-        <Persona r={r} detail={detail} />
+        <Persona r={r} detail={detail} hideAutomation={prefs.hideAutomation} />
         {act8}
       </main>
       <CoverageFoot r={r} />
