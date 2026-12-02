@@ -374,13 +374,13 @@
 .hm-card p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--paper2); }
 .hm-card.cold .tag { color: #8fd3ff; }
 .meme-alert {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; justify-self: start; max-width: 100%; min-width: 0; overflow: hidden;
+  display: inline-flex; align-items: flex-start; gap: 6px; padding: 5px 10px; border-radius: 8px; justify-self: start; max-width: 100%; min-width: 0;
   background: color-mix(in srgb, var(--mc, var(--amber)) 13%, var(--ink2)); border: 1px solid color-mix(in srgb, var(--mc, var(--amber)) 42%, transparent);
   color: var(--mc, var(--amber)); font-size: 11.5px; line-height: 1.35;
 }
 .meme-alert.compact { padding: 4px 8px; font-size: 11px; }
-.meme-alert svg { width: 15px; height: 15px; flex: none; }
-.meme-alert span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.meme-alert svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.meme-alert span { min-width: 0; overflow-wrap: anywhere; }
 .camp-voc { display: grid; gap: 5px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--paper2); line-height: 1.5; }
 .camp-voc span { display: flex; gap: 6px; align-items: baseline; }
 .camp-voc b { flex: none; font-size: 10.5px; font-weight: 800; padding: 0 5px; border-radius: 4px; background: var(--ink3); color: var(--lime); }

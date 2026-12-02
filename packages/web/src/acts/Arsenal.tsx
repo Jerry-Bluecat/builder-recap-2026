@@ -102,7 +102,8 @@ export function Arsenal({ r }: { r: Report }) {
   const politeEligible = (insights?.camps ?? []).filter(c => c.human_messages >= 10)
     .map(c => ({ c, rate: c.polite_count / c.human_messages }))
     .sort((a, b) => b.rate - a.rate);
-  const topPolite = politeEligible.length && politeEligible[0].c.polite_count > 0 && (politeEligible.length === 1 || politeEligible[0].rate > politeEligible[1].rate) ? politeEligible[0] : null;
+  const topPolite = politeEligible.length && politeEligible[0].c.polite_count > 0 && politeEligible[0].rate >= 0.01 && (politeEligible.length === 1 || politeEligible[0].rate > politeEligible[1].rate) ? politeEligible[0] : null;
+  const sharePct = (x: number) => (x > 0 && x < 0.005 ? '<1%' : pct(x));
   const visible = showAll ? models : models.slice(0, 8);
   const maxShare = Math.max(0.01, top?.share ?? 1);
   const tu = r.tool_usage;
@@ -250,7 +251,7 @@ export function Arsenal({ r }: { r: Report }) {
                           <b>{meta.label}</b>
                           {roleHint && <em className="md-role">{roleHint}</em>}
                         </span>
-                        <span className="mono md-share">算力 {pct(c.token_share)}{r.chat_style.message_count > 0 && c.human_messages > 0 ? ` · 占全年互动 ${pct(mShare)}` : ''}</span>
+                        <span className="mono md-share">算力 {sharePct(c.token_share)}{r.chat_style.message_count > 0 && c.human_messages > 0 ? ` · 占全年互动 ${sharePct(mShare)}` : ''}</span>
                       </div>
                       <ModelMemeAlert camp={c.camp} text={campDynamicAlert(c, mShare)} compact />
                       <div className="md-bars" aria-hidden>
