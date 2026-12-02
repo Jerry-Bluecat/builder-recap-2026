@@ -3,8 +3,9 @@ import { catalog, isLowSample, personaOf } from './data';
 import { resolvePrefs, visiblePlaystyle } from './draft';
 import { certNo, cnText, int, pct, usd } from './format';
 import { detectNaEasterEgg, heatColor } from './heat';
+import { secondaryIconSVG, type SecondaryIconId } from './icons';
 import { DAYS, hh, INTENT, MODEL_ARCHETYPE, modelDisplayName, PLAYSTYLE, slotLabel, STACK_PATTERN } from './labels';
-import { selectMemeAlerts, type MemeAlertCard } from './memes';
+import { orderBadgesForDisplay, selectMemeAlerts, visibleShownFacts, type MemeAlertCard } from './memes';
 import type { Draft, PersonaDetail, PrivacyPrefs } from './types';
 
 const C = {
@@ -22,6 +23,15 @@ const f = (w: number, s: number, fam: string) => `${w} ${s}px ${fam}`;
 
 function img(src: string) {
   return new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+const secondaryIconCache = new Map<string, Promise<HTMLImageElement | null>>();
+function loadSecondaryIcon(id: SecondaryIconId, color: string, size = 24): Promise<HTMLImageElement | null> {
+  const key = `${id}:${color}:${size}`;
+  const hit = secondaryIconCache.get(key);
+  if (hit) return hit;
+  const p = img(svgURL(secondaryIconSVG(id, color, size))).catch(() => null);
+  secondaryIconCache.set(key, p);
+  return p;
 }
 async function ensureFonts(texts: string[]) {
   const all = texts.join('');
@@ -262,7 +272,7 @@ function compactAxes(ctx: Ctx, d: Draft, y: number) {
   return y + 44;
 }
 
-function statsGrid(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number) {
+function statsGrid(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number, suppress429Sub = false) {
   const r = d.report;
   const ratio = r.user_chars ? r.assistant_chars / r.user_chars : 0;
   const ratioTxt = !r.user_chars ? '—' : ratio < 2 ? `1:${ratio.toFixed(1)}` : `1:${int(Math.round(ratio))}`;
@@ -280,7 +290,9 @@ function statsGrid(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number) {
   const swearSub = r.swear_count === 0
     ? (falseOps > 0 ? `零脏话 · 平反 ${int(falseOps)} 处「我操作」` : '全年零脏话')
     : r.swear_top_word ? `最爱「${r.swear_top_word}」` : '偶尔红温';
-  const meritSub = r.rate_limit_hits !== null ? `429 限流 ${int(r.rate_limit_hits)} 次` : `每百句 ${Math.round(r.chat_style.polite_share * 100)} 句客气`;
+  const meritSub = !suppress429Sub && r.rate_limit_hits !== null
+    ? `429 限流 ${int(r.rate_limit_hits)} 次`
+    : `每百句 ${Math.round(r.chat_style.polite_share * 100)} 句客气`;
 
   const items = [
     { k: hasAuto && auto.human_active_days < r.active_days ? '真人作战' : '并肩作战', v: int(displayDays), u: '天', sub: daysSub },
@@ -445,12 +457,15 @@ function automationBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): nu
 }
 
 /** Adaptive Meme Alerts block: 2 equal-height side-by-side cards in full mode when >=2 memes, else crisp single banner. */
-function memeAlertsBlock(ctx: Ctx, memes: MemeAlertCard[], prefs: PrivacyPrefs, y: number): number {
+async function memeAlertsBlock(ctx: Ctx, memes: MemeAlertCard[], prefs: PrivacyPrefs, y: number): Promise<number> {
   if (!prefs.posterMemes || !memes.length) return y;
   const accentOf = (t: MemeAlertCard['tone']) => (t === 'red' ? C.red : t === 'lime' ? C.lime : t === 'blue' ? C.blue : C.amber);
+  const tintOf = (t: MemeAlertCard['tone']) => (t === 'red' ? 'rgba(255,75,43,.14)' : t === 'lime' ? 'rgba(212,255,63,.13)' : t === 'blue' ? 'rgba(143,211,255,.14)' : 'rgba(255,184,48,.14)');
+  const ringOf = (t: MemeAlertCard['tone']) => (t === 'red' ? 'rgba(255,75,43,.45)' : t === 'lime' ? 'rgba(212,255,63,.42)' : t === 'blue' ? 'rgba(143,211,255,.45)' : 'rgba(255,184,48,.45)');
 
   if (prefs.posterMode === 'full' && memes.length >= 2) {
     const pair = memes.slice(0, 2);
+    const icons = await Promise.all(pair.map(m => loadSecondaryIcon(m.icon, accentOf(m.tone), 24)));
     const gap = 14;
     const cw = (INNER - gap) / 2;
     const bodyFont = f(500, 16, SANS);
@@ -461,29 +476,49 @@ function memeAlertsBlock(ctx: Ctx, memes: MemeAlertCard[], prefs: PrivacyPrefs, 
       return [lines[0], fitText(ctx, lines.slice(1).join(''), cw - 36, bodyFont)];
     });
     const maxLines = Math.max(...wrapped.map(w => w.length), 1);
-    const cardH = 80 + maxLines * 24 + 16;
+    const cardH = 88 + maxLines * 24 + 16;
 
     pair.forEach((m, i) => {
       const x = PAD + i * (cw + gap);
       const accent = accentOf(m.tone);
+      const iconImg = icons[i];
       rr(ctx, x, y, cw, cardH, 16);
       ctx.fillStyle = C.ink2; ctx.fill();
       ctx.strokeStyle = accent; ctx.lineWidth = 1.5; ctx.stroke();
-      text(ctx, m.code, x + 18, y + 30, f(700, 13, MONO), accent);
-      text(ctx, fitText(ctx, m.title, cw - 36, f(900, 21, SERIF)), x + 18, y + 59, f(900, 21, SERIF), C.paper);
-      wrapped[i].forEach((l, li) => text(ctx, l, x + 18, y + 86 + li * 24, bodyFont, C.paper2));
+
+      let codeX = x + 18;
+      if (iconImg) {
+        rr(ctx, x + 18, y + 14, 28, 28, 8);
+        ctx.fillStyle = tintOf(m.tone); ctx.fill();
+        ctx.strokeStyle = ringOf(m.tone); ctx.lineWidth = 1.1; ctx.stroke();
+        ctx.drawImage(iconImg, x + 23, y + 19, 18, 18);
+        codeX = x + 54;
+      }
+      text(ctx, fitText(ctx, m.code, x + cw - 18 - codeX, f(700, 13, MONO)), codeX, y + 33, f(700, 13, MONO), accent);
+      text(ctx, fitText(ctx, m.title, cw - 36, f(900, 21, SERIF)), x + 18, y + 66, f(900, 21, SERIF), C.paper);
+      wrapped[i].forEach((l, li) => text(ctx, l, x + 18, y + 94 + li * 24, bodyFont, C.paper2));
     });
     return y + cardH + 32;
   }
 
   const topMeme = memes[0];
   const accent = accentOf(topMeme.tone);
+  const iconImg = await loadSecondaryIcon(topMeme.icon, accent, 22);
   rr(ctx, PAD, y, INNER, 58, 12);
   ctx.fillStyle = C.ink2; ctx.fill();
   ctx.strokeStyle = accent; ctx.lineWidth = 1.6; ctx.stroke();
-  text(ctx, '名场面警报', PAD + 20, y + 36, f(800, 17, SANS), accent);
+  let labelX = PAD + 20;
+  if (iconImg) {
+    rr(ctx, PAD + 16, y + 16, 26, 26, 7);
+    ctx.fillStyle = tintOf(topMeme.tone); ctx.fill();
+    ctx.strokeStyle = ringOf(topMeme.tone); ctx.lineWidth = 1.1; ctx.stroke();
+    ctx.drawImage(iconImg, PAD + 21, y + 21, 16, 16);
+    labelX = PAD + 52;
+  }
+  text(ctx, '名场面警报', labelX, y + 36, f(800, 17, SANS), accent);
+  const lineX = labelX + 102;
   const lineFont = f(700, 20, SERIF);
-  text(ctx, fitText(ctx, topMeme.posterLine, INNER - 148, lineFont), PAD + 126, y + 37, lineFont, C.paper);
+  text(ctx, fitText(ctx, topMeme.posterLine, W - PAD - 20 - lineX, lineFont), lineX, y + 37, lineFont, C.paper);
   return y + 58 + 32;
 }
 
@@ -615,15 +650,30 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
   const playstyleId = visiblePlaystyle(r, prefs.hideAutomation);
   const playstyle = playstyleId ? PLAYSTYLE[playstyleId] : null;
-  const memes = selectMemeAlerts(r, { hideAutomation: prefs.hideAutomation });
+  const showCamps = prefs.posterCamps && (r.model_insights?.camps.length ?? 0) >= 2;
+  const showAuto = prefs.posterAuto && !prefs.hideAutomation && !!r.automation && (r.automation.auto_only_sessions + r.automation.mixed_sessions) > 0;
+  const orderedBadges = orderBadgesForDisplay(detail.badges);
+  const shownFacts = visibleShownFacts(r, {
+    hideAutomation: prefs.hideAutomation,
+    showCamps,
+    showAuto,
+    showAutoAskBack: showAuto,
+    showBadges: orderedBadges.length > 0,
+  });
+  const memes = selectMemeAlerts(r, {
+    hideAutomation: prefs.hideAutomation,
+    maxCount: prefs.posterMode === 'full' ? 2 : 1,
+    shownFacts,
+  });
+  const suppress429Sub = r.builder_persona.badges.includes('rate_limit_regular') || (prefs.posterMemes && memes.some(m => m.id === 'the_meter'));
   const stackTitle = r.model_insights?.stack_pattern ? STACK_PATTERN[r.model_insights.stack_pattern]?.title ?? '' : '';
   await ensureFonts([
     p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title, playstyle?.name ?? '', stackTitle,
     ...memes.flatMap(m => [m.title, m.posterLine]),
     ...(r.chat_style.bubbles ?? []), r.chat_style.summary ?? '', ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
     r.top_project_name ?? '', ...(r.top_projects ?? []).map(x => x.name), r.swear_top_word ?? '', d.display_name,
-    ...detail.badges.map(b => b.name),
-    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报模型阵营分工后台自动化与门禁分账可见副项目算力互动线程触发任务防线敲门中断停跑',
+    ...orderedBadges.map(b => b.name),
+    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报模型阵营分工后台自动化与门禁分账可见副项目算力互动线程触发任务防线敲门中断停跑每百句客气',
   ]);
 
   const paint = async (ctx: Ctx) => {
@@ -642,15 +692,19 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       text(ctx, '仅展示账单与后台统计', cx, y + 114, f(900, 42, SERIF), C.paper);
       para(ctx, `真人有效发言仅 ${int(r.chat_style.message_count)} 条（不足 15 条门槛），为避免把后台自动化或极少样本误诊为性格标签，本图省略人格确诊。`, cx, y + 158, INNER - 72, f(500, 21, SANS), C.paper2, 30, 2);
       y += heroH + 30;
-      y = statsGrid(ctx, d, prefs, y) + 34;
+      y = statsGrid(ctx, d, prefs, y, suppress429Sub) + 34;
     } else {
-      const leftMaxW = 580;
       const metaFont = f(700, 18, MONO);
-      ctx.font = metaFont;
+      const pillFont = f(700, 15, SANS);
       const metaBase = `确诊度 ${Math.round(r.builder_persona.confidence * 100)}%  ·  24 型病历`;
-      const metaFull = playstyle ? `${metaBase}  ·  流派：${playstyle.name}` : metaBase;
-      const metaLines = wrap(ctx, metaFull, leftMaxW).slice(0, 2);
-      const extraMetaH = (metaLines.length - 1) * 26;
+      ctx.font = metaFont;
+      const baseW = ctx.measureText(metaBase).width;
+      const psLabel = playstyle ? `流派：${playstyle.name}` : '';
+      const psIconImg = playstyleId ? await loadSecondaryIcon(playstyleId, C.lime, 20) : null;
+      ctx.font = pillFont;
+      const psPillW = playstyle ? (psIconImg ? 24 : 0) + ctx.measureText(psLabel).width + 24 : 0;
+      const psOnSecondRow = !!playstyle && (baseW + 16 + psPillW > 580);
+      const extraMetaH = psOnSecondRow ? 34 : 0;
 
       ctx.font = f(500, 24, SANS);
       const subLines = wrap(ctx, p.subtitle, 540).slice(0, 2);
@@ -660,7 +714,20 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       ctx.strokeStyle = 'rgba(255,75,43,.45)'; ctx.lineWidth = 2; ctx.stroke();
 
       const cx = PAD + 36;
-      metaLines.forEach((l, i) => text(ctx, l, cx, y + 46 + i * 26, metaFont, i === 0 ? C.lime : C.amber));
+      text(ctx, metaBase, cx, y + 46, metaFont, C.lime);
+      if (playstyle) {
+        const px = psOnSecondRow ? cx : cx + baseW + 14;
+        const py = psOnSecondRow ? y + 58 : y + 25;
+        rr(ctx, px, py, psPillW, 28, 999);
+        ctx.fillStyle = 'rgba(212,255,63,.12)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(212,255,63,.42)'; ctx.lineWidth = 1.2; ctx.stroke();
+        let tx = px + 12;
+        if (psIconImg) {
+          ctx.drawImage(psIconImg, tx, py + 6, 16, 16);
+          tx += 22;
+        }
+        text(ctx, psLabel, tx, py + 19, pillFont, C.lime);
+      }
       text(ctx, p.handle, cx - 4, y + 150 + extraMetaH, f(700, p.handle.length >= 5 ? 104 : 132, MONO), C.paper);
       text(ctx, p.title, cx, y + 212 + extraMetaH, f(900, 48, SERIF), C.paper);
       subLines.forEach((l, i) => text(ctx, l, cx, y + 256 + extraMetaH + i * 34, f(500, 24, SANS), C.paper2));
@@ -674,7 +741,7 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       y += bubbleLeft(ctx, p.ai_pov, PAD, y, INNER) + 32;
 
       // 2. 2x3 core vital stats
-      y = statsGrid(ctx, d, prefs, y) + 34;
+      y = statsGrid(ctx, d, prefs, y, suppress429Sub) + 34;
 
       // 3. Compact 4 diagnosis axes + partner/nemesis duo
       y = compactAxes(ctx, d, y) + 22;
@@ -735,17 +802,17 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
     // 8. Adaptive Automation & Guardrail block (optional)
     y = automationBlock(ctx, d, prefs, y);
 
-    // 9. Adaptive Meme Alerts (1 banner or 2 balanced cards)
-    y = memeAlertsBlock(ctx, memes, prefs, y);
+    // 9. Adaptive Meme Alerts (1 banner or 2 balanced cards with shared icons)
+    y = await memeAlertsBlock(ctx, memes, prefs, y);
 
-    // 10. Balanced multi-row badges grid (never leaves an awkward 1-badge trailing row)
-    if (detail.badges.length) {
-      text(ctx, `解锁徽章 · ${detail.badges.length} / ${catalog.badges.length}`, PAD, y + 24, f(900, 26, SERIF), C.paper);
+    // 10. Balanced multi-row badges grid (distinctive badges highlighted first; full count preserved)
+    if (orderedBadges.length) {
+      text(ctx, `解锁徽章 · ${orderedBadges.length} / ${catalog.badges.length}`, PAD, y + 24, f(900, 26, SERIF), C.paper);
       y += 42;
-      const rows = Math.ceil(detail.badges.length / 5);
-      const perRow = Math.ceil(detail.badges.length / rows);
+      const rows = Math.ceil(orderedBadges.length / 5);
+      const perRow = Math.ceil(orderedBadges.length / rows);
       for (let row = 0; row < rows; row++) {
-        const slice = detail.badges.slice(row * perRow, (row + 1) * perRow);
+        const slice = orderedBadges.slice(row * perRow, (row + 1) * perRow);
         const bw = INNER / slice.length;
         for (let i = 0; i < slice.length; i++) {
           const b = slice[i], cx2 = PAD + i * bw + bw / 2;

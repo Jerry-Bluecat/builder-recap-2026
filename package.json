@@ -8,9 +8,10 @@
   },
   "scripts": {
     "start": "node scripts/start-local.mjs",
-    "test": "node --test packages/collector/test/*.test.mjs packages/server/test/*.test.mjs",
+    "test": "node --test packages/collector/test/*.test.mjs packages/server/test/*.test.mjs && npm run test:web",
     "test:collector": "node --test packages/collector/test/*.test.mjs",
     "test:server": "node --test packages/server/test/*.test.mjs",
+    "test:web": "npm --prefix packages/web test",
     "build:collector": "node scripts/build-collector.mjs",
     "start:server": "node packages/server/start.mjs",
     "dev:web": "npm --prefix packages/web run dev",

@@ -71,7 +71,7 @@
 .auto-split { margin: 0 0 36px; padding: 24px 26px; border-radius: 20px; border: 1px solid var(--line2); background: linear-gradient(145deg, rgba(212, 255, 63, .05), var(--ink2) 55%); display: grid; gap: 14px; }
 .auto-split-head { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .auto-split-head h3 { margin: 6px 0 0; font-size: clamp(20px, 2.2vw, 26px); line-height: 1.25; }
-.ps-pill { font-style: normal; display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(212, 255, 63, .14); border: 1px solid rgba(212, 255, 63, .45); color: var(--lime); font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.ps-pill { font-style: normal; display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(212, 255, 63, .14); border: 1px solid rgba(212, 255, 63, .45); color: var(--lime); font-size: 11px; font-weight: 700; vertical-align: middle; }
 .auto-split-tok { font-size: 13px; color: var(--paper2); }
 .auto-split-tok b { color: var(--amber); font-size: 16px; }
 .auto-split-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 3px; background: var(--ink4); }
@@ -492,8 +492,10 @@
 .axis-pct { font-size: 12px; color: var(--paper2); margin-top: 8px; text-align: center; }
 .axis-weak { font-family: var(--sans); color: var(--mute); }
 .playstyle-card { padding: 18px 22px; border-radius: 16px; border: 1px solid rgba(212, 255, 63, .38); background: linear-gradient(135deg, rgba(212, 255, 63, .08), var(--ink2) 60%); margin-bottom: 18px; display: grid; gap: 6px; }
-.ps-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.ps-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ps-head b { font-size: 22px; color: var(--lime); }
+.ps-name { display: inline-flex; align-items: center; gap: 8px; }
+.ps-ico-box { width: 28px; height: 28px; border-radius: 8px; display: inline-grid; place-items: center; background: rgba(212, 255, 63, .12); border: 1px solid rgba(212, 255, 63, .38); color: var(--lime); flex: none; }
 .playstyle-card p { margin: 0; font-size: 14px; color: var(--paper2); line-height: 1.65; }
 .craft-track { display: flex; gap: 4px; height: 58px; }
 .craft-track i { position: relative; display: flex; flex-direction: column; justify-content: center; padding: 0 12px; border-radius: 10px; background: var(--ink3); font-style: normal; min-width: 54px; overflow: hidden; transition: flex-grow 1.4s var(--ease) .5s; }

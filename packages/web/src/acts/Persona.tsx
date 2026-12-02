@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Act, I } from '../components/Act';
-import { BadgeIcon, Emblem } from '../components/Svg';
+import { BadgeIcon, Emblem, SecondaryIcon } from '../components/Svg';
 import { catalog, isLowSample, personaOf } from '../lib/data';
 import { visiblePlaystyle } from '../lib/draft';
 import { useInView } from '../lib/hooks';
 import { PLAYSTYLE } from '../lib/labels';
+import { orderBadgesForDisplay } from '../lib/memes';
 import type { Persona as P, PersonaDetail, Report } from '../lib/types';
 
 const POLES = catalog.axes;
@@ -25,6 +26,7 @@ export function Persona({ r, detail, hideAutomation = false }: { r: Report; deta
   const insufficient = isLowSample(r);
   const psId = visiblePlaystyle(r, hideAutomation);
   const playstyle = psId ? PLAYSTYLE[psId] : null;
+  const displayBadges = orderBadgesForDisplay(detail.badges);
   const weak = new Set(bp.weak_axes ?? []);
 
   if (insufficient) {
@@ -45,9 +47,9 @@ export function Persona({ r, detail, hideAutomation = false }: { r: Report; deta
 
         <div className="badges rv" style={I(2)}>
           <b className="serif badges-h">解锁徽章 <span className="mono mute">{detail.badges.length} / {catalog.badges.length}</span></b>
-          {detail.badges.length ? (
+          {displayBadges.length ? (
             <ul>
-              {detail.badges.map((b, k) => (
+              {displayBadges.map((b, k) => (
                 <li key={b.id} style={I(k)} className="badge">
                   <BadgeIcon motif={b.visual_motif} size={62} />
                   <div><b>{b.name}</b><p>{b.desc}</p></div>
@@ -116,11 +118,11 @@ export function Persona({ r, detail, hideAutomation = false }: { r: Report; deta
             <Craft r={r} seen={seen} weak={weak.has('craft')} />
           </div>
 
-          {playstyle && (
+          {playstyle && psId && (
             <div className="playstyle-card rv" style={I(2)}>
               <div className="ps-head">
                 <span className="tag">实操流派 · {playstyle.tag}</span>
-                <b className="serif">{playstyle.name}</b>
+                <b className="serif ps-name"><span className="ps-ico-box" aria-hidden><SecondaryIcon id={psId} size={17} /></span>{playstyle.name}</b>
               </div>
               <p>{playstyle.roast}</p>
             </div>
@@ -144,10 +146,10 @@ export function Persona({ r, detail, hideAutomation = false }: { r: Report; deta
       </div>
 
       <div className="badges rv" style={I(2)}>
-        <b className="serif badges-h">解锁徽章 <span className="mono mute">{detail.badges.length} / {catalog.badges.length}</span></b>
-        {detail.badges.length ? (
+        <b className="serif badges-h">解锁徽章 <span className="mono mute">{displayBadges.length} / {catalog.badges.length}</span></b>
+        {displayBadges.length ? (
           <ul>
-            {detail.badges.map((b, k) => (
+            {displayBadges.map((b, k) => (
               <li key={b.id} style={I(k)} className="badge">
                 <BadgeIcon motif={b.visual_motif} size={62} />
                 <div><b>{b.name}</b><p>{b.desc}</p></div>

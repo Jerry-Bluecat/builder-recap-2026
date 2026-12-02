@@ -1,4 +1,5 @@
 import { Act, I } from '../components/Act';
+import { SecondaryIcon } from '../components/Svg';
 import { isLowSample } from '../lib/data';
 import { certNo, dateParts, int, pct } from '../lib/format';
 import { useCount, useInView } from '../lib/hooks';
@@ -88,7 +89,7 @@ export function Opening({ r, name, hideAutomation = false }: { r: Report; name: 
             <div>
               <span className="tag">
                 真人 vs 后台 / 无头自动化分账
-                {r.builder_persona.playstyle === 'auto_foreman' && <em className="ps-pill">赛博包工头</em>}
+                {r.builder_persona.playstyle === 'auto_foreman' && <em className="ps-pill"><SecondaryIcon id="auto_foreman" size={12} />赛博包工头</em>}
               </span>
               <h3 className="serif">{autoHeadline}</h3>
             </div>

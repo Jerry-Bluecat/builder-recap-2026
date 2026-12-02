@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Act, I } from '../components/Act';
+import { SecondaryIcon } from '../components/Svg';
 import { cnText, int, pct } from '../lib/format';
 import { useInView } from '../lib/hooks';
 import { campOfFamily, MODEL_ARCHETYPE, modelColor, modelDisplayName, STACK_PATTERN, TOOL_BUCKETS } from '../lib/labels';
-import { selectMemeAlerts, type MemeAlertIcon } from '../lib/memes';
+import { selectMemeAlerts, visibleShownFacts } from '../lib/memes';
 import type { ModelCampId, ModelCampInsight, Report } from '../lib/types';
 
 const TOOL_COLORS = ['#ff7b3a', '#d4ff3f', '#ff4b2b', '#8fd3ff', '#a497ff', '#8d8576'];
@@ -31,29 +32,6 @@ function CampIcon({ camp }: { camp: ModelCampId }) {
       return <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M4.5 15.5L15.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
     default:
       return <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="M10 7v6M7 10h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>;
-  }
-}
-
-function MemeCardIcon({ icon }: { icon: MemeAlertIcon }) {
-  switch (icon) {
-    case 'meter':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M3.5 14a6.5 6.5 0 1 1 13 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /><path d="M10 14l3.8-4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="10" cy="14" r="1.4" fill="currentColor" /></svg>;
-    case 'daemon':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M15.8 10a5.8 5.8 0 1 1-1.7-4.1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /><path d="M14.2 3.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /><circle cx="10" cy="10" r="1.6" fill="currentColor" /></svg>;
-    case 'copy':
-      return <svg viewBox="0 0 20 20" aria-hidden><rect x="2.5" y="4.5" width="7.5" height="9" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.6" /><rect x="10" y="6.5" width="7.5" height="9" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
-    case 'scalpel':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M15.5 3.5L7 12l-3 4.5L8.5 15l8-8.5-1-3Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>;
-    case 'crown':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M3 14.5L4.5 6.5 8 10l2-4.5L12 10l3.5-3.5 1.5 8H3Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>;
-    case 'knock':
-      return <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M8.3 8.2a1.8 1.8 0 1 1 2.7 1.5c-.7.4-1 .8-1 1.6M10 13.8h.01" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>;
-    case 'regex':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M10 3L17.5 16H2.5L10 3Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /><path d="M10 8v3.6M10 13.8h.01" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
-    case 'shield':
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M10 2.5l6 2.4v4.7c0 3.7-2.5 6.4-6 7.9-3.5-1.5-6-4.2-6-7.9V4.9l6-2.4Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /><path d="M7.3 10.2l1.9 1.9 3.7-3.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-    default:
-      return <svg viewBox="0 0 20 20" aria-hidden><path d="M3 14.5l4-4 3 2.5 6.5-7" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /><path d="M13.5 6h3v3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
   }
 }
 
@@ -92,7 +70,8 @@ export function Arsenal({ r, hideAutomation = false }: { r: Report; hideAutomati
   const cold = rareModels[0] ?? null;
   const coldAlso = rareModels.slice(1, 3).filter(m => m.sessions <= Math.max(3, (cold?.sessions ?? 1) * 2));
   const insights = r.model_insights;
-  const memeAlerts = selectMemeAlerts(r, { hideAutomation });
+  const shownFacts = visibleShownFacts(r, { hideAutomation, showCamps: !!(insights && insights.camps.length >= 2) });
+  const memeAlerts = selectMemeAlerts(r, { hideAutomation, shownFacts });
   const campMsgShare = (c?: ModelCampInsight) => (c && r.chat_style.message_count > 0 ? c.human_messages / r.chat_style.message_count : 0);
   const topCamp: ModelCampId | null = top ? (top.family === '其他模型' ? (insights?.camps[0]?.camp ?? 'other') : campOfFamily(top.family)) : null;
   const coldCamp: ModelCampId | null = cold ? campOfFamily(cold.family) : null;
@@ -210,7 +189,7 @@ export function Arsenal({ r, hideAutomation = false }: { r: Report; hideAutomati
               {memeAlerts.map(a => (
                 <div key={a.id} className={'meme-card tone-' + a.tone}>
                   <div className="mc-top mono">
-                    <MemeCardIcon icon={a.icon} />
+                    <SecondaryIcon id={a.icon} size={15} />
                     <span>{a.code}</span>
                   </div>
                   <b className="serif mc-card-title">{a.title}</b>
