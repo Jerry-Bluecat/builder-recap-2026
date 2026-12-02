@@ -83,6 +83,31 @@ test('craft 去 Bash/429 偏置、受限语义工具辅助不翻转显式胜者�
   assert.equal(persona(r,new Map([['test',1],['ship',1],['why',1]])).primary_code[3],'A');
   assert.equal(persona(r,new Map([['test',1],['ship',1]])).primary_code[3],'F');
 });
+test('人格词义区分中性改稿与真实红温/返工，排除代码与引用误伤',()=>{
+  // 中性对象编辑动词与常规数据删除不计红温，也不抢占排错 X
+  assert.deepEqual(temperamentVote('帮我重写文案',0,false),{r:0,p:0});
+  assert.deepEqual(temperamentVote('重写这个模块，先理清架构',0,false),{r:0,p:0});
+  assert.deepEqual(temperamentVote('把示例数据全删掉',0,false),{r:0,p:0});
+  assert.deepEqual(temperamentVote('Please rewrite this copy for the landing page',0,true),{r:0,p:1});
+  assert.deepEqual(temperamentVote('Please rewrite the title in English',0,true),{r:0,p:1});
+  assert.deepEqual(craftVote('帮我重写文案'),[0,1,0]);
+  assert.deepEqual(craftVote('重写这个模块，先理清架构'),[1,0,0]);
+  assert.deepEqual(craftVote('把示例数据全删掉'),[0,0,0]);
+  assert.deepEqual(craftVote('Please rewrite the title in English'),[0,0,0]);
+  // 明确不满/否定反馈即使带对象词仍记 r=0.5 与 X；礼貌返工同时记 r=0.5 与 p=1
+  assert.deepEqual(temperamentVote('这版太差了，重写文案',0,false),{r:0.5,p:0});
+  assert.deepEqual(craftVote('这版太差了，重写文案'),[0,0.5,0.5]);
+  assert.deepEqual(temperamentVote('麻烦重写，刚才仍没生效',0,true),{r:0.5,p:1});
+  assert.deepEqual(temperamentVote('不对，重写文案',0,false),{r:0.5,p:0});
+  assert.deepEqual(temperamentVote('太丑，重写',0,false),{r:0.5,p:0});
+  assert.deepEqual(craftVote('麻烦重写文案，刚才仍没生效'),[0,0.5,0.5]);
+  // 明确指责与真实粗口仍计 r=1
+  assert.deepEqual(temperamentVote('你根本没改',0,false),{r:1,p:0});
+  assert.deepEqual(temperamentVote('这啥玩意',1,false),{r:1,p:0});
+  // 引文与代码片段中的词不误伤
+  assert.deepEqual(temperamentVote('文案里写着「你根本没改」和「重写」',0,false),{r:0,p:0});
+  assert.deepEqual(temperamentVote('看下 `rewrite_copy()` 和 ```\n你根本没改\n```',0,false),{r:0,p:0});
+});
 test('十枚徽章的触发阈值、完整展示顺序与 cyber_saint 零精分校验',()=>{
   const r={...structuredClone(sample),total_tokens:10_000_000_000,flagship_token_share:.7,rate_limit_hits:10,night_owl_share:.12,
     longest_streak_days:100,top_project_share:.65,total_projects:2,polite_count:80,swear_count:5};

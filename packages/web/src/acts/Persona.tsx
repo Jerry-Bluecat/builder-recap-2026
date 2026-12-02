@@ -106,6 +106,9 @@ export function Persona({ r, detail }: { r: Report; detail: PersonaDetail }) {
                   </div>
                   <div className="axis-pct mono">
                     {Math.round(Math.max(v, 1 - v) * 100)}% {pole(a.axis, win).short}
+                    {a.axis === 'prompting' && left && r.chat_style.median_chars !== undefined && r.chat_style.median_chars > 0 && r.chat_style.avg_chars >= 60 && r.chat_style.avg_chars >= r.chat_style.median_chars * 2 && (
+                      <span className="axis-weak"> · 平均长度受较长指令拉高</span>
+                    )}
                     {a.axis === 'temperament' && weak.has('temperament') && <span className="axis-weak"> · 情绪克制，偏中性</span>}
                   </div>
                 </div>

@@ -237,21 +237,24 @@ function cleanProse(text) {
 }
 
 const harshRoastRe = /胡说|瞎编|胡扯|废话|垃圾|根本没改|完全没改|白写了|答非所问|听不懂人话|别装死|搞什么鬼/u;
-const mildRoastRe = /重来|重写|重做|推倒|返工|还是不行|没生效|根本不对|全错了|改错了|这不是我要的|(?:^|[，,。\s])(?:不对|不行)(?:$|[，,。！!？?\s])|\b(?:redo|rewrite|wrong\s+again|still\s+broken)\b/iu;
+const explicitNegRe = /推倒|全删了?重[写作来开]|返工|还是不行|仍没生效|没生效|根本不对|全错了|改错了|这不是我要的|跑偏了|没按要求|太丑了?|太差了?|太乱了?|(?:^|[，,。\s])(?:不对|不行)(?:$|[，,。！!？?\s])|\b(?:wrong\s+again|still\s+broken|not\s+what\s+i\s+(?:asked|wanted))\b/iu;
+const reworkVerbRe = /重来|重写|重做|\b(?:redo|rewrite)\b/iu;
+const neutralEditObjRe = /(?:重写|重做)(?:一下|一遍|一版|这份|这段|这个|一下这|一下那)?(?:文案|标题|介绍|简介|邮件|脚本|文档|说明|注释|提示词|prompt|readme|copy|docs?|模块|组件|函数|接口|页面|样式|逻辑|代码|方法|类|配置)|\brewrite\s+(?:the\s+|this\s+|that\s+|our\s+|my\s+)?(?:copy|text|title|heading|headline|summary|section|paragraph|intro|description|docs?|readme|email|prompt|module|component|function|handler|page|css|style|logic|code)\b/iu;
 export function temperamentVote(text, swearHits, isPolite) {
   const clean = cleanProse(text);
-  const r = (swearHits > 0 || harshRoastRe.test(clean)) ? 1 : mildRoastRe.test(clean) ? 0.5 : 0;
+  const isMild = explicitNegRe.test(clean) || (reworkVerbRe.test(clean) && !neutralEditObjRe.test(clean));
+  const r = (swearHits > 0 || harshRoastRe.test(clean)) ? 1 : isMild ? 0.5 : 0;
   return { r, p: isPolite ? 1 : 0 };
 }
 
 const craftARe = /架构|重构|方案|计划|设计思路|思路|调研|竞品|拆解|测算|公式|对比|分析|策略|框架|评审|规划|建模|口径|\b(?:architect(?:ure)?|refactor|plan|design|research|benchmark|analy[sz]e|strategy|spec|proposal)\b/i;
 const craftFRe = /界面|按钮|留白|间距|配色|截图|上线|发布|发版|部署|文案|脚本|海报|排版|分镜|生图|导出|长图|页面|样式|组件|原型|落盘|生成|\b(?:ui|ux|layout|css|ship|deploy|release|screenshot|copywriting|poster|export|landing|prototype)\b/i;
-const craftXRe = /报错|修复|崩了|排错|复现|排查|定位|异常|卡住|失败|测试|回归|跑一遍|重来|重写|重做|返工|验证|验收|审计|\b(?:bug|debug|fix|error|crash|repro(?:duce)?|tests?|regression|redo|verify|audit)\b/i;
+const craftXCoreRe = /报错|修复|崩了|排错|复现|排查|定位|异常|卡住|失败|测试|回归|跑一遍|返工|验证|验收|审计|\b(?:bug|debug|fix|error|crash|repro(?:duce)?|tests?|regression|redo|verify|audit)\b/i;
 export function craftVote(text) {
   const clean = cleanProse(text);
   const a = craftARe.test(clean) ? 1 : 0;
   const f = craftFRe.test(clean) ? 1 : 0;
-  const x = craftXRe.test(clean) ? 1 : 0;
+  const x = (craftXCoreRe.test(clean) || explicitNegRe.test(clean) || (reworkVerbRe.test(clean) && !neutralEditObjRe.test(clean))) ? 1 : 0;
   const sum = a + f + x;
   return sum ? [a / sum, f / sum, x / sum] : [0, 0, 0];
 }
