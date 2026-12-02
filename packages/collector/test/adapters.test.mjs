@@ -756,6 +756,32 @@ test('Claude Code 跨会话 fork/克隆全局 ID 去重（顺序无关、含历�
   assert.equal(r.assistant_chars,10);
   assert.equal(r.rate_limit_hits,1);
   assert.equal(r.total_sessions,2);
+
+  // 回归：fork 副本携带更完整的 usage（1,105 > 原会话 1,005）且位于不同项目目录时，
+  // 必须保留较大用量，同时将共享事件仍归属原会话与原项目，不拆出第二个活跃会话
+  for (const order of [['a-fork','z-orig'],['z-fork','a-orig']]) {
+    const [forkName, origName] = order;
+    const regBox=sandbox(t);
+    const sharedMid='msg_01SharedUsageDiff0001';
+    const ownMid='msg_01OrigOnlyUsage00002';
+    regBox.jsonl('.claude/projects/orig/'+origName+'.jsonl',[
+      {type:'assistant',sessionId:origName,cwd:'/tmp/orig-repo',timestamp:t1,entrypoint:'claude-desktop',
+        message:{id:sharedMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'第一轮'}],usage:{input_tokens:1000,output_tokens:5}}},
+      {type:'assistant',sessionId:origName,cwd:'/tmp/orig-repo',timestamp:t2,entrypoint:'claude-desktop',
+        message:{id:ownMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'第二轮'}],usage:{input_tokens:200,output_tokens:5}}}
+    ]);
+    regBox.jsonl('.claude/projects/fork/'+forkName+'.jsonl',[
+      {type:'derived-from',v:1,sessionId:forkName,sessions:[{type:'claude_code_session',id:origName,via:'fork'}]},
+      {type:'assistant',sessionId:forkName,cwd:'/tmp/fork-repo',timestamp:t1,entrypoint:'claude-desktop',
+        message:{id:sharedMid,role:'assistant',model:'claude-opus-5-5',content:[{type:'text',text:'第一轮'}],usage:{input_tokens:1100,output_tokens:5}}}
+    ]);
+    const {report:rr}=await regBox.report('UTC');
+    assert.equal(rr.observed_tokens,1310);
+    assert.equal(rr.total_sessions,1);
+    assert.equal(rr.total_projects,1);
+    assert.equal(rr.top_project_name,'orig-repo');
+    assert.equal(rr.top_project_share,1);
+  }
 });
 
 test('跨引擎交接剥离、JSON 载荷、CLI 探针与中文工单过滤（保留算力且不误伤真人）',async t=>{

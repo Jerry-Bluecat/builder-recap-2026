@@ -73,13 +73,9 @@ function uniqueEvents(events, derived = []) {
     if (ta !== tb) return ta - tb;
     return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
   };
-  const preferCandidate = (e, old) => {
+  const preferOwner = (e, old) => {
     if (old.history && !e.history) return true;
     if (!old.history && e.history) return false;
-    if (e.kind === 'usage') {
-      if (e.value.total > old.value.total) return true;
-      if (e.value.total < old.value.total) return false;
-    }
     if (e.session !== old.session) {
       return compareClaudeSession(e.session, old.session, e.at, old.at) < 0;
     }
@@ -97,7 +93,21 @@ function uniqueEvents(events, derived = []) {
       claudeUserAliases.get(key).add(e.session);
     }
     const old = unique.get(key);
-    if (!old || preferCandidate(e,old)) unique.set(key,e);
+    if (!old) {
+      unique.set(key,e);
+    } else if (e.session === old.session) {
+      if ((old.history && !e.history) || (e.kind==='usage' && e.value.total>old.value.total)) unique.set(key,e);
+    } else {
+      const winner = preferOwner(e,old) ? e : old;
+      const other = winner === e ? old : e;
+      if (e.kind === 'usage') {
+        const bestVal = e.value.total > old.value.total ? e.value : old.value;
+        const model = winner.model ?? other.model;
+        unique.set(key, bestVal === winner.value && model === winner.model ? winner : { ...winner, value: bestVal, ...(model ? { model } : {}) });
+      } else if (winner !== old) {
+        unique.set(key,winner);
+      }
+    }
   }
   const timeline = [...unique.values()].sort((a,b)=>a.at-b.at);
   // Match history mirrors one-to-one. A later repetition of the same prompt is a new turn.
