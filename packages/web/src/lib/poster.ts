@@ -94,6 +94,12 @@ function fitText(ctx: Ctx, s: string, maxW: number, font: string): string {
   }
   return out + '…';
 }
+function clampLines(ctx: Ctx, s: string, maxW: number, font: string, maxLines: number): string[] {
+  ctx.font = font;
+  const lines = wrap(ctx, s, maxW);
+  if (lines.length <= maxLines) return lines;
+  return [...lines.slice(0, maxLines - 1), fitText(ctx, lines.slice(maxLines - 1).join(''), maxW, font)];
+}
 /** Distribute a total pixel width across positive weights with a floor per item, summing cleanly to totalW. */
 function allocateWidths(weights: number[], totalW: number, gap: number, minW = 14): number[] {
   const n = weights.length;
@@ -319,15 +325,18 @@ function campDivisionBlock(ctx: Ctx, d: Draft, prefs: PrivacyPrefs, y: number): 
     const sumShare = posCamps.reduce((s, c) => s + c.token_share, 0);
     const denom = Math.max(1, sumShare);
     const coveredW = INNER * Math.min(1, sumShare / denom);
-    const barGap = 3;
-    const barWs = allocateWidths(posCamps.map(c => c.token_share), coveredW, barGap, 8);
+    const barGap = posCamps.length > 1 && coveredW >= posCamps.length * 4 ? 2 : 0;
+    const usableW = Math.max(0, coveredW - barGap * (posCamps.length - 1));
     let bx = PAD;
-    posCamps.forEach((c, i) => {
-      const meta = MODEL_ARCHETYPE[c.camp];
-      rr(ctx, bx, y, barWs[i], 18, 6);
-      ctx.fillStyle = meta.color;
-      ctx.fill();
-      bx += barWs[i] + barGap;
+    posCamps.forEach(c => {
+      const w = (c.token_share / sumShare) * usableW;
+      if (w > 0) {
+        const meta = MODEL_ARCHETYPE[c.camp];
+        rr(ctx, bx, y, w, 18, Math.min(6, w / 2));
+        ctx.fillStyle = meta.color;
+        ctx.fill();
+        bx += w + barGap;
+      }
     });
   }
   y += 30;
@@ -505,8 +514,7 @@ function voiceBlock(ctx: Ctx, d: Draft, y: number): number {
     const leftW = Math.round((INNER - padX * 2 - colGap) * 0.48);
     const rightW = INNER - padX * 2 - colGap - leftW;
     const sumFont = f(500, 18, SANS);
-    ctx.font = sumFont;
-    const sumLines = wrap(ctx, summary, leftW).slice(0, 5);
+    const sumLines = clampLines(ctx, summary, leftW, sumFont, 5);
     const leftH = 34 + sumLines.length * 28 + (metaLine ? 28 : 0);
     const bubMax = rightW - 96;
     const rightH = 34 + bubbles.reduce((acc, b, i) => acc + measureBubbleRight(ctx, b, bubMax, 20) + (i ? 12 : 0), 0);
@@ -584,8 +592,7 @@ function voiceBlock(ctx: Ctx, d: Draft, y: number): number {
   // Case 3: Only summary (bubbles cleared) -> crisp full-width summary card
   const padX = 26, padY = 22;
   const sumFont = f(500, 19, SANS);
-  ctx.font = sumFont;
-  const sumLines = wrap(ctx, summary, INNER - padX * 2).slice(0, 4);
+  const sumLines = clampLines(ctx, summary, INNER - padX * 2, sumFont, 4);
   const cardH = padY + 34 + sumLines.length * 29 + padY;
   rr(ctx, PAD, y, INNER, cardH, 18);
   ctx.fillStyle = C.ink2; ctx.fill();

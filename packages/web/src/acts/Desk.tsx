@@ -61,7 +61,7 @@ export function Desk({ draft, setDraft, original, detail, mode }: {
       delete s.quote;
       if (DEFAULT_SLOT_CAPTIONS[s.slot_type]) s.caption = DEFAULT_SLOT_CAPTIONS[s.slot_type];
     });
-    next.prefs = { ...resolvePrefs(next.prefs), hideUsd: true, hideEasterEgg: hasEgg, hideAutomation: hasAuto };
+    next.prefs = { ...resolvePrefs(next.prefs), hideUsd: true, hideEasterEgg: hasEgg, hideAutomation: true };
     setDraft(next);
   };
 
@@ -316,6 +316,11 @@ function Project({ draft, original, upd, err, isManage }: { draft: Draft; origin
 
   const applyPrimary = (x: Report, name: string, collapseSubs: boolean) => {
     x.top_project_name = name;
+    if (isManage && orig !== null && name === orig) {
+      if (original.top_projects) x.top_projects = structuredClone(original.top_projects);
+      else delete x.top_projects;
+      return;
+    }
     if (original.top_projects?.length) {
       const existingSubs = collapseSubs ? [] : (x.top_projects ?? []).slice(1);
       x.top_projects = [{ ...original.top_projects[0], name }, ...existingSubs];
@@ -412,7 +417,11 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
   };
 
   useEffect(() => {
-    if (!ok) return;
+    if (!ok) {
+      if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+      setUrl(null);
+      return;
+    }
     let dead = false;
     const t = setTimeout(async () => {
       try {
@@ -467,7 +476,7 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
 
   const backupRetained: string[] = [];
   if (prefs.hideUsd) backupRetained.push('等值估价');
-  if (prefs.hideEasterEgg) backupRetained.push('报告时区与热力图');
+  if (prefs.hideEasterEgg) backupRetained.push('时区彩蛋判定所需的时区与热力图数据');
   if (prefs.hideAutomation && r.automation) backupRetained.push('后台统计');
 
   return (
@@ -515,8 +524,8 @@ function Exporter({ draft, detail, ok, prefs, updPrefs }: {
         <button type="button" className="btn ghost sm" disabled={!ok} onClick={downloadBackupJson}>下载报告备份</button>
       </div>
       <p className="exp-backup-note">
-        备份 JSON 保留当前项目名、口头禅、评语与批注，同时包含原始估价、时区、热力图及原有后台统计以便再次导入
-        {backupRetained.length > 0 ? `（当前页面已隐藏的${backupRetained.join('、')}仍会随备份保存；对外分享请发 PNG 或文字战报）` : '；对外打码分享请发 PNG 或文字战报'}。
+        备份 JSON 保存当前编辑后的项目名、口头禅、评语、热力图原声与批注，同时保留原始估价、时区、热力图及原有后台统计以便再次导入
+        {backupRetained.length > 0 ? `（当前已勾选隐藏的${backupRetained.join('、')}仍会随备份保存；对外分享请发 PNG 或文字战报）` : '；对外打码分享请发 PNG 或文字战报'}。
       </p>
 
       <p className="exp-star">

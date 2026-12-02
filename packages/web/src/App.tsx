@@ -93,7 +93,7 @@ function SharedReport({ id }: { id: string }) {
   if (!view || !draft) return <div className="loading"><span className="spin serif">诊</span><p className="mono mute">正在调取病历单…</p></div>;
 
   const owner = !!token;
-  const name = view.display_name ?? '';
+  const name = (editing ? draft.display_name : view.display_name) ?? '';
   return (
     <Story
       draft={draft} detail={view.persona_detail}
