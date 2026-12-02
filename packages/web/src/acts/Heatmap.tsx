@@ -9,7 +9,7 @@ import type { HeatmapStory, Report } from '../lib/types';
 type Cell = { d: number; h: number };
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
-export function Heatmap({ r }: { r: Report }) {
+export function Heatmap({ r, hideEasterEgg = false, hideAutomation = false }: { r: Report; hideEasterEgg?: boolean; hideAutomation?: boolean }) {
   const grid = r.heatmap_7x24;
   const max = Math.max(1, ...grid.flat());
   const stories = r.heatmap_stories;
@@ -78,8 +78,8 @@ export function Heatmap({ r }: { r: Report }) {
   const lb = r.latest_build;
   const hv = hover ? grid[hover.d][hover.h] : 0;
   const hvIntent = hover ? r.heatmap_cell_intents[hover.d + '-' + hover.h] : undefined;
-  const egg = detectNaEasterEgg(r);
-  const auto = r.automation;
+  const egg = hideEasterEgg ? null : detectNaEasterEgg(r);
+  const auto = hideAutomation ? undefined : r.automation;
   const hasAuto = !!auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0;
   const sufficient = r.chat_style.sample_sufficient ?? r.chat_style.message_count >= 15;
   const hasHumanLate = grid.some(row => row.slice(0, 6).some(v => v > 0));
