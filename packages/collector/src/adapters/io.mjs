@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
-import { fingerprint, plainText, cleanUserWithReason } from '../clean.mjs';
+import { fingerprint, plainText, cleanUserWithReason, isAutomationPrompt } from '../clean.mjs';
 import { modelName, tokens } from '../pricing.mjs';
 
 // Node versions differ on concatenated frames. Walk RFC 8878 block headers
@@ -71,29 +71,73 @@ export function instant(value) {
 }
 
 export function context(file) {
-  return { session: path.basename(file).replace(/\.jsonl(?:\.zst[d]?)?$/, ''), events: [], missingTime: 0,
+  return { session: path.basename(file).replace(/\.jsonl(?:\.zst[d]?)?$/, ''), events: [], missingTime: 0, sessions: new Map(),
     filtered: { child_session: 0, shell_or_meta: 0, a2a_or_automation: 0 } };
 }
 
+export function sessionState(ctx, id = ctx.session) {
+  if (!ctx.sessions) ctx.sessions = new Map();
+  if (!ctx.sessions.has(id)) ctx.sessions.set(id, { confidence: 0, automated: false, seenUser: false, source: null, lastTurnAuto: undefined });
+  return ctx.sessions.get(id);
+}
+
+export function markSessionSource(ctx, { automated, confidence, source }, id = ctx.session) {
+  const st = sessionState(ctx, id);
+  if (confidence > st.confidence) {
+    st.confidence = confidence;
+    st.automated = Boolean(automated);
+    st.source = source ?? st.source;
+  }
+  return st;
+}
+
 export function event(ctx, kind, id, time, value, extra = {}) {
+  const targetSession = extra.session ?? ctx.session;
+  const st = sessionState(ctx, targetSession);
+  const preTurnAuto = extra.turnAutomated !== undefined ? Boolean(extra.turnAutomated) : st.lastTurnAuto;
+  const preAuto = extra.automated !== undefined ? Boolean(extra.automated) : (preTurnAuto !== undefined ? preTurnAuto : st.automated);
   if (kind === 'user') {
-    const raw = plainText(value).trim();
-    if (!raw) return;
-    if (ctx.child) { ctx.filtered.child_session++; return; }
-    const cleaned = cleanUserWithReason(raw,ctx.agent);
-    if (!cleaned.value) {
-      if (cleaned.reason) ctx.filtered[cleaned.reason]++;
+    const raw = extra.cleaned ? String(value ?? '') : plainText(value).trim();
+    if (ctx.child) {
+      if (raw) ctx.filtered.child_session++;
       return;
     }
-    value = cleaned.value;
+    if (extra.cleaned) {
+      if (!raw) {
+        if (extra.cleanReason) ctx.filtered[extra.cleanReason]++;
+        return;
+      }
+      value = raw;
+    } else {
+      if (!raw) return;
+      const cleaned = cleanUserWithReason(raw, ctx.agent, { automated: preAuto });
+      if (!cleaned.value) {
+        if (cleaned.reason) ctx.filtered[cleaned.reason]++;
+        return;
+      }
+      value = cleaned.value;
+    }
+    if (!st.seenUser && st.confidence === 0 && extra.turnAutomated === undefined && extra.automated === undefined && isAutomationPrompt(value)) {
+      markSessionSource(ctx, { automated: true, confidence: 1, source: 'prompt_prefix' }, targetSession);
+    }
+    st.seenUser = true;
+    if (extra.turnAutomated !== undefined) st.lastTurnAuto = Boolean(extra.turnAutomated);
   }
   const at = instant(time);
   if (at === null) { ctx.missingTime++; return; }
   if (kind === 'reply') value = [...plainText(value)].length;
   if (kind === 'usage') value = tokens(value);
-  if (!value && kind !== 'limit') return;
-  const entry = { kind, id: id ?? fingerprint([at,kind,value]), at, value, session: ctx.session,
-    owner: ctx.owner, model: ctx.model, project: ctx.project, ...extra };
+  if (!value && !['limit','abort','ask_reply'].includes(kind)) return;
+  const turnAuto = extra.turnAutomated !== undefined ? Boolean(extra.turnAutomated) : st.lastTurnAuto;
+  const automated = extra.automated !== undefined ? Boolean(extra.automated) : (turnAuto !== undefined ? turnAuto : st.automated);
+  const { cleaned: _cleaned, cleanReason: _cleanReason, ...restExtra } = extra;
+  const entry = { kind, id: id ?? fingerprint([at,kind,value]), at, value, session: targetSession,
+    owner: ctx.owner, model: kind === 'user' ? ctx.turnModel : ctx.model, project: ctx.project,
+    ...(ctx.child ? { child: true } : {}),
+    ...(st.confidence ? { sourceConfidence: st.confidence } : {}),
+    ...(automated ? { automated: true } : {}),
+    ...(turnAuto !== undefined ? { turnAutomated: turnAuto } : {}),
+    ...restExtra };
   ctx.events.push(entry);
   return entry;
 }
@@ -112,7 +156,8 @@ export function message(ctx, msg, id, time) {
     if (!part) continue;
     const name = typeof part === 'string' ? part : part.function?.name ?? part.toolName ?? part.tool_name ?? part.name;
     if (name && (['tool_use','tool-call','toolCall','tool_call','function','tool_request','toolRequest'].includes(part.type) || msg.toolCalls?.includes(part) || msg.tool_calls?.includes(part))) {
-      event(ctx,'tool',part.id ?? fingerprint([id,time,i,name]),part.timestamp ?? time,name,extra);
+      const callId = typeof part === 'object' && typeof (part.id ?? part.call_id ?? part.callId) === 'string' && (part.id ?? part.call_id ?? part.callId).trim() ? (part.id ?? part.call_id ?? part.callId) : undefined;
+      event(ctx,'tool',callId ?? fingerprint([id,time,i,name]),part.timestamp ?? time,name,{...extra,...(callId ? {callId} : {})});
     }
   }
 }

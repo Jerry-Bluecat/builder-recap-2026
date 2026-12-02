@@ -79,6 +79,39 @@ export function Heatmap({ r }: { r: Report }) {
   const hv = hover ? grid[hover.d][hover.h] : 0;
   const hvIntent = hover ? r.heatmap_cell_intents[hover.d + '-' + hover.h] : undefined;
   const egg = detectNaEasterEgg(r);
+  const auto = r.automation;
+  const hasAuto = !!auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0;
+  const sufficient = r.chat_style.sample_sufficient ?? r.chat_style.message_count >= 15;
+  const hasHumanLate = grid.some(row => row.slice(0, 6).some(v => v > 0));
+  const sleepVerdict = !hasAuto || !auto ? null
+    : (auto.clock_flipped && r.chat_style.message_count >= 30 && auto.night_messages >= 5)
+      ? {
+          stamp: '替身',
+          tag: '熬夜真伪鉴定 · 冤案平反',
+          title: '差点被后台自动化冤成修仙党',
+          body: `凌晨 00:00–06:00 亮灯的消息里，有 ${pct(auto.night_share)} 是后台自动化在值夜班（共 ${int(auto.night_messages)} 轮）。摘掉机器夜班后，你本人的作息其实是阳间人（混算夜间指数 ${Math.round(auto.mixed_clock_night * 100)}% → 真人 ${Math.round(r.builder_persona.axis_scores.clock_night * 100)}%）。`,
+          tone: 'flipped'
+        }
+      : (sufficient && r.builder_persona.axis_scores.clock_night >= 0.5)
+        ? {
+            stamp: '真熬',
+            tag: '熬夜真伪鉴定 · 实锤本人',
+            title: '甩锅失败，这回真不是自动化的锅',
+            body: (hasHumanLate
+              ? '剥掉后台夜班后，凌晨 00:00–06:00 敲键盘的还是你本人。'
+              : '剥掉后台任务后，深夜 22:00–24:00 还在跟终端死磕的还是你本人。')
+              + (auto.night_messages > 0 ? `凌晨 00:00–06:00 后台也跑了 ${int(auto.night_messages)} 轮（占该时段 ${pct(auto.night_share)}），但即便全部摘掉，你的真人作息依然落在修仙区。` : ''),
+            tone: 'real'
+          }
+        : (sufficient && !auto.clock_flipped && auto.mixed_clock_night < 0.5 && r.builder_persona.axis_scores.clock_night < 0.5 && auto.night_messages >= 5)
+          ? {
+              stamp: '托管',
+              tag: '熬夜真伪鉴定 · 昼夜接力',
+              title: '白天你亲自上场，后半夜交给自动化值班',
+              body: `凌晨 00:00–06:00 后台替你跑了 ${int(auto.night_messages)} 轮（占凌晨亮灯 ${pct(auto.night_share)}），你本人作息稳稳留在阳间。`,
+              tone: 'relay'
+            }
+          : null;
 
   return (
     <Act n={3} title={<>你的<span className="mark">赛博生物钟</span></>} kicker="每个格子都是你在这个钟点发出的消息量。越亮的地方，头发掉得越凶。" threshold={0.1}>
@@ -135,6 +168,17 @@ export function Heatmap({ r }: { r: Report }) {
           )}
           {story === null && !stories.length && <p className="mute">这份报告没有高光时段数据。</p>}
         </div>
+
+        {sleepVerdict && (
+          <aside className={'heat-egg sleep-check ' + sleepVerdict.tone + ' rv'} style={I(3)} aria-label="熬夜真伪鉴定">
+            <span className="egg-stamp serif" aria-hidden>{sleepVerdict.stamp}</span>
+            <div className="egg-body">
+              <span className="tag">{sleepVerdict.tag}</span>
+              <h3 className="serif">{sleepVerdict.title}</h3>
+              <p>{sleepVerdict.body}</p>
+            </div>
+          </aside>
+        )}
 
         {egg && (
           <aside className="heat-egg rv" style={I(3)} aria-label="时区彩蛋">

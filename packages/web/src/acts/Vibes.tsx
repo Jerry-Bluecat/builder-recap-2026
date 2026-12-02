@@ -40,6 +40,8 @@ export function Vibes({ r }: { r: Report }) {
         <Throttle r={r} />
       </div>
 
+      <BoundaryEgg r={r} />
+
       {phrases.length > 0 && (
         <div className="phrases rv" style={I(2)}>
           <b className="serif phrases-h">你最常给 AI 派的活</b>
@@ -62,16 +64,17 @@ export function Vibes({ r }: { r: Report }) {
 function Swear({ r }: { r: Report }) {
   const [reveal, setReveal] = useState(false);
   const none = r.swear_count === 0;
+  const falseOps = r.vibe_notes?.operate_false_swears ?? 0;
   return (
     <div className={'vcard swear rv' + (none ? ' zero' : '')} style={I(1)}>
       <span className="tag">国粹输出</span>
-      <b className="mono vnum">{int(r.swear_count)}<small>句</small></b>
+      <b className="mono vnum">{int(r.swear_count)}<small>处</small></b>
       {none ? (
         <p>全年零脏话。素质高得让 AI 都有点不好意思。</p>
       ) : (
         <>
           {r.swear_top_word && (
-            <p>出口最多的一句是
+            <p>出口最多的一处是
               <button className={'blur' + (reveal ? ' on' : '')} onClick={() => setReveal(v => !v)} aria-label={reveal ? '再打上码' : '点击揭晓'}>
                 「{r.swear_top_word}」
               </button>
@@ -81,6 +84,9 @@ function Swear({ r }: { r: Report }) {
           {r.swear_top_model && <p>挨骂最多的是 <b title={r.swear_top_model === '其他模型' ? '暂未纳入价表的自定义或新发布模型' : undefined}>{modelDisplayName(r.swear_top_model)}</b>，它小本本记好了。</p>}
         </>
       )}
+      {falseOps > 0 && (
+        <p className="vcard-note">冤案平反：已排除 <b className="mono">{int(falseOps)}</b> 处「我操作 / 我操控」正则误伤。</p>
+      )}
     </div>
   );
 }
@@ -88,6 +94,8 @@ function Swear({ r }: { r: Report }) {
 function Merit({ r }: { r: Report }) {
   const [plus, setPlus] = useState<number[]>([]);
   const [extra, setExtra] = useState(0);
+  const water = r.vibe_notes?.polite_water_count ?? 0;
+  const waterTop = r.vibe_notes?.polite_water_top ?? null;
   function knock() {
     const id = Date.now() + Math.random();
     setExtra(x => x + 1);
@@ -97,8 +105,11 @@ function Merit({ r }: { r: Report }) {
   return (
     <div className="vcard merit rv" style={I(2)}>
       <span className="tag">赛博功德</span>
-      <b className="mono vnum">+{int(r.polite_count + extra)}</b>
-      <p>谢谢、辛苦、麻烦了……全年讲了 {int(r.polite_count)} 回。每发 100 句，有 {Math.round(r.chat_style.polite_share * 100)} 句还带着人情味。</p>
+      <b className="mono vnum">+{int(r.polite_count + extra)}<small>条消息</small></b>
+      <p>谢谢、辛苦、麻烦了……全年有 {int(r.polite_count)} 条消息带着人情味。每发 100 句，有 {Math.round(r.chat_style.polite_share * 100)} 句客气收尾。</p>
+      {water > 0 && (
+        <p className="vcard-note">功德已脱水 · 挤掉 <b className="mono">{int(water)}</b> 条水分{waterTop ? `（大头是${waterTop}）` : ''}。</p>
+      )}
       <button className="muyu" onClick={knock} aria-label="敲木鱼，功德加一">
         <svg viewBox="0 0 120 90" aria-hidden>
           <ellipse cx="60" cy="56" rx="50" ry="30" fill="#b5651d" />
@@ -110,6 +121,35 @@ function Merit({ r }: { r: Report }) {
         {plus.map(id => <em key={id} className="merit-plus">功德 +1</em>)}
       </button>
     </div>
+  );
+}
+
+function BoundaryEgg({ r }: { r: Report }) {
+  const ask = r.vibe_notes?.ask_back_count ?? 0;
+  const guard = r.automation?.guard_rules ?? 0;
+  const abort = r.automation?.aborted_runs ?? 0;
+  if (ask < 5 && guard < 10) return null;
+  const guardWins = guard >= 10 && guard >= ask;
+  const stamp = guardWins ? '门禁' : '敲门';
+  const tag = guardWins ? '后台防线 · 彩蛋触发' : '人机边界 · 彩蛋触发';
+  const title = guardWins
+    ? `有 ${int(guard)} 轮后台任务写进了停机 / 门禁条件`
+    : `AI 全年主动回来找你确认了 ${int(ask)} 次`;
+  const body = guardWins
+    ? `后台任务中有 ${int(guard)} 轮包含明确的停机或确认边界`
+      + (abort > 0 ? `，实际记录到中断停跑 ${int(abort)} 次` : '（本年度自动化未记录到强制中断）')
+      + (ask > 0 ? `；另外在对话里，AI 还主动敲门发问 / 等你确认了 ${int(ask)} 次。` : '。')
+    : `碰见拿不准的决策点时，AI 通过提问工具把决定权交回你手里 ${int(ask)} 次（按唯一调用去重计数）`
+      + (guard > 0 ? `；另有 ${int(guard)} 轮后台任务包含停机 / 门禁条件` + (abort > 0 ? `，实际中断停跑 ${int(abort)} 次。` : '。') : '。');
+  return (
+    <aside className="heat-egg vibe-egg rv" style={I(2)} aria-label="人机边界彩蛋">
+      <span className="egg-stamp serif" aria-hidden>{stamp}</span>
+      <div className="egg-body">
+        <span className="tag">{tag}</span>
+        <h3 className="serif">{title}</h3>
+        <p>{body}</p>
+      </div>
+    </aside>
   );
 }
 

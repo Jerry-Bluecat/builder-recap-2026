@@ -48,5 +48,40 @@ export function validateReport(report) {
   if (report.tool_usage.supported !== report.coverage.tool_usage_supported ||
       report.tool_usage.total_calls !== Object.values(report.tool_usage.buckets).reduce((a,b) => a+b, 0) ||
       (!report.tool_usage.supported && report.tool_usage.total_calls)) throw new Error('工具调用计数不一致');
+  if (report.automation) {
+    const a = report.automation;
+    if (a.tokens > report.observed_tokens) throw new Error('自动化 Token 不能超过实测 Token');
+    if (a.human_only_sessions + a.auto_only_sessions + a.mixed_sessions !== report.total_sessions) throw new Error('会话拆分合计与总会话数不符');
+    const expSessionShare = report.total_sessions ? +(a.auto_only_sessions / report.total_sessions).toFixed(6) : 0;
+    if (Math.abs(a.session_share - expSessionShare) > 1e-6) throw new Error('自动化会话占比不自洽');
+    const expTokenShare = report.observed_tokens ? +(a.tokens / report.observed_tokens).toFixed(6) : 0;
+    if (Math.abs(a.token_share - expTokenShare) > 1e-6) throw new Error('自动化 Token 占比不自洽');
+    if (a.night_messages > a.messages) throw new Error('自动化凌晨消息数不能超过自动化总消息数');
+    if (a.night_messages === 0 && a.night_share > 0) throw new Error('零凌晨自动化消息时凌晨占比必须为 0');
+    if (a.guard_rules != null && a.guard_rules > a.messages) throw new Error('门禁规则数不能超过自动化总消息数');
+    if (a.human_active_days > report.active_days || a.human_longest_streak_days > report.longest_streak_days) throw new Error('真人活跃口径不能超过全盘口径');
+  }
+  if (report.model_insights) {
+    const camps = report.model_insights.camps;
+    if (new Set(camps.map(c => c.camp)).size !== camps.length) throw new Error('模型阵营不能重复');
+    let campTokens = 0, campMsgs = 0, campSwears = 0, campPolites = 0, minAutoSum = 0;
+    for (const c of camps) {
+      campTokens += c.tokens; campMsgs += c.human_messages; campSwears += c.swear_count; campPolites += c.polite_count;
+      if (c.sessions > report.total_sessions) throw new Error('模型阵营场次不能超过总会话数');
+      if (c.polite_count > c.human_messages) throw new Error('模型阵营礼貌消息数不能超过真人消息数');
+      const expectedShare = report.observed_tokens ? +(c.tokens / report.observed_tokens).toFixed(6) : 0;
+      if (Math.abs(c.token_share - expectedShare) > 1e-6) throw new Error('模型阵营 Token 占比不自洽');
+      if (c.tokens === 0 && c.auto_token_share > 0) throw new Error('零 Token 阵营的自动化占比必须为 0');
+      if (report.automation && c.tokens > 0 && c.auto_token_share > 0) {
+        if (report.automation.tokens === 0) throw new Error('模型阵营自动化 Token 不能超过全局自动化 Token');
+        const eps = Math.max(1e-9, c.tokens * 1e-12);
+        minAutoSum += Math.max(0, Math.ceil(c.tokens * Math.max(0, c.auto_token_share - 5e-7) - eps));
+      }
+    }
+    if (report.automation && minAutoSum > report.automation.tokens) throw new Error('模型阵营自动化 Token 合计不能超过全局自动化 Token');
+    if (campTokens > report.observed_tokens) throw new Error('模型阵营 Token 合计不能超过实测 Token');
+    if (campMsgs > report.chat_style.message_count) throw new Error('模型阵营真人消息合计不能超过总真人消息数');
+    if (campSwears > report.swear_count || campPolites > report.polite_count) throw new Error('模型阵营词频合计不能超过总计');
+  }
   return report;
 }

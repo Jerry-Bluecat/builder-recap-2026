@@ -54,7 +54,7 @@ export function Danmaku({ r }: { r: Report }) {
       )}
       <div className="dm-stats">
         <Stat k="条消息" v={int(cs.message_count)} d="今年全塞给了 AI" i={1} />
-        <Stat k="字 / 句" v={int(cs.avg_chars)} d={cs.avg_chars <= 15 ? '打字像发电报，惜字如金' : cs.avg_chars <= 40 ? '字数拿捏得刚好' : '张嘴就是小作文'} i={2} />
+        <Stat k="字 / 句" v={int(cs.avg_chars)} d={cs.median_chars !== undefined && cs.median_chars > 0 && cs.avg_chars >= cs.median_chars * 2 ? `平时中位 ${int(cs.median_chars)} 字，偶尔整篇投喂` : cs.avg_chars <= 15 ? '打字像发电报，惜字如金' : cs.avg_chars <= 40 ? '字数拿捏得刚好' : '张嘴就是小作文'} i={2} />
         <Stat k="是短句" v={pct(cs.short_share)} d="能省一字绝不多敲" i={3} />
         <Stat k="是问句" v={pct(cs.question_share)} d={cs.question_share >= 0.25 ? '赛博十万个为什么' : '少问为什么，直接下命令'} i={4} />
         <Stat k="夹着英文" v={pct(cs.english_share)} d={cs.english_share >= 0.2 ? '外企风中英无缝切' : '纯血中文输出'} i={5} />

@@ -1,19 +1,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fingerprint, plainText } from '../clean.mjs';
+import { fingerprint, plainText, parseShells } from '../clean.mjs';
 import { modelName } from '../pricing.mjs';
-import { records, event, message, limitError, instant } from './io.mjs';
+import { records, event, message, limitError, instant, sessionState, markSessionSource } from './io.mjs';
 
 const claudeControlRows = new Set(['last-prompt','custom-title','agent-name','api-request-shape','api-request-blob',
   'api-request','queue-operation','attachment','file-history-snapshot','atis-latch']);
-const nonHumanOrigin = /^(?:automation|automated|cron|scheduled|subagent|sub_agent|teammate|swarm|worker|timer|background|hook|mcp|exec|headless|sdk|system)$/i;
+const childOrigin = /^(?:subagent|sub_agent|teammate|swarm|worker|hook|mcp|system)$/i;
+const autoOrigin = /^(?:automation|automated|cron|scheduled|timer|background|exec|headless|sdk)$/i;
 
-function isNonHumanCodexMeta(p) {
+function codexMetaKind(p) {
   const src = p.source;
-  if (typeof src === 'string' && /^(?:exec|mcp|automation|cron|scheduled|subagent|sub_agent|background|review|sdk)$/i.test(src)) return true;
-  if (src && typeof src === 'object' && Object.keys(src).some(k => /^(?:subagent|sub_agent|automation|cron|scheduled|exec|mcp|background|review)$/i.test(k))) return true;
-  if (typeof p.originator === 'string' && /(?:^|[_-])(?:exec|automation|cron|scheduled|mcp|subagent|worker|headless)(?:$|[_-])/i.test(p.originator)) return true;
-  return Boolean(p.automation_id || p.automationId || p.schedule_id || p.scheduleId || p.is_automation || p.isAutomation);
+  const ts = p.thread_source ?? p.threadSource;
+  const sub = src?.subagent ?? src?.sub_agent;
+  const owner = sub?.thread_spawn?.parent_thread_id ?? sub?.parent_thread_id ?? p.parent_thread_id;
+  const isChild = Boolean(
+    sub || owner ||
+    (typeof src === 'string' && /^(?:subagent|sub_agent|mcp|review)$/i.test(src)) ||
+    (src && typeof src === 'object' && Object.keys(src).some(k => /^(?:subagent|sub_agent|mcp|review)$/i.test(k))) ||
+    (typeof p.originator === 'string' && /(?:^|[_-])(?:mcp|subagent|worker)(?:$|[_-])/i.test(p.originator))
+  );
+  const strongAuto = Boolean(
+    ts === 'automation' || ts === 'agent_created_thread' ||
+    (typeof src === 'string' && /^(?:automation|cron|scheduled|background)$/i.test(src)) ||
+    (src && typeof src === 'object' && Object.keys(src).some(k => /^(?:automation|cron|scheduled|background)$/i.test(k))) ||
+    (typeof p.originator === 'string' && /(?:^|[_-])(?:automation|cron|scheduled)(?:$|[_-])/i.test(p.originator)) ||
+    p.automation_id || p.automationId || p.schedule_id || p.scheduleId || p.is_automation || p.isAutomation
+  );
+  const weakAuto = Boolean(
+    (typeof src === 'string' && /^(?:exec|sdk)$/i.test(src)) ||
+    (src && typeof src === 'object' && Object.keys(src).some(k => /^(?:exec|sdk)$/i.test(k))) ||
+    (typeof p.originator === 'string' && /(?:^|[_-])(?:exec|headless)(?:$|[_-])/i.test(p.originator))
+  );
+  return { owner, isChild, strongAuto, weakAuto, ts };
 }
 
 export async function chatLog(file, ctx) {
@@ -28,6 +47,12 @@ export async function chatLog(file, ctx) {
     const time = row.timestamp ?? row.time ?? msg.timestamp ?? row.created_at;
     if (ctx.agent === 'claude-code') {
       fallbackTime ??= instant(time);
+      const epSession = row.sessionId ?? row.session_id ?? row.id ?? ctx.session;
+      if (typeof row.entrypoint === 'string') {
+        if (/^(?:cron|auto|scheduled|background)/i.test(row.entrypoint)) markSessionSource(ctx, { automated: true, confidence: 3, source: row.entrypoint }, epSession);
+        else if (/^(?:sdk|headless|batch)/i.test(row.entrypoint)) markSessionSource(ctx, { automated: true, confidence: 2, source: row.entrypoint }, epSession);
+        else if (/^(?:cli|ide|claude-desktop|claude-vscode|desktop|vscode|web|interactive)$/i.test(row.entrypoint)) markSessionSource(ctx, { automated: false, confidence: 3, source: row.entrypoint }, epSession);
+      }
       if (row.type === 'cost-state') {
         costState = {modelUsage:row.modelUsage,startTime:row.startTime,session:row.sessionId ?? ctx.session};
         continue;
@@ -41,7 +66,9 @@ export async function chatLog(file, ctx) {
       ctx.project = row.cwd ?? msg.cwd ?? ctx.project;
       const parent = row.parentSessionId ?? row.parent_session_id ?? msg.parentSessionId ?? msg.parent_session_id;
       if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
-      if (nonHumanOrigin.test(String(row.source ?? row.kind ?? msg.source ?? msg.kind ?? ''))) ctx.child = true;
+      const origin = String(row.source ?? row.kind ?? msg.source ?? msg.kind ?? '');
+      if (childOrigin.test(origin)) ctx.child = true;
+      else if (autoOrigin.test(origin)) markSessionSource(ctx, { automated: true, confidence: 3, source: origin });
       continue;
     }
     const session = row.sessionId ?? row.session_id ?? ctx.session;
@@ -55,19 +82,24 @@ export async function chatLog(file, ctx) {
     if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
     const id = msg.id ?? row.uuid ?? row.id ?? fingerprint([time,msg]);
     const role = msg.role ?? row.type;
-    const nonHumanRow = Boolean(
+    const rowOrigin = String(row.source ?? row.origin ?? '');
+    const isChildRow = Boolean(
       row.isSidechain || row.isSubagent || row.is_subagent ||
-      row.isAutomated || row.is_automated || row.isSynthetic || row.is_synthetic ||
-      nonHumanOrigin.test(String(row.source ?? row.origin ?? ''))
+      row.isSynthetic || row.is_synthetic || childOrigin.test(rowOrigin)
     );
+    const isAutoRow = Boolean(row.isAutomated || row.is_automated || autoOrigin.test(rowOrigin));
     if (row.isMeta) {
       if (role === 'user' && plainText(msg.content ?? msg.text ?? msg.parts).trim()) ctx.filtered.shell_or_meta++;
-    } else if (!nonHumanRow) {
+    } else if (isChildRow) {
+      if (role === 'assistant') message(ctx, msg, id, time);
+      else if (role === 'user' && plainText(msg.content ?? msg.text ?? msg.parts).trim()) ctx.filtered.child_session++;
+    } else if (isAutoRow) {
+      if (role === 'user') event(ctx, 'user', id, time, msg.content ?? msg.text ?? msg.parts, { turnAutomated: true });
+      else if (role === 'assistant') message(ctx, msg, id, time);
+    } else if (role === 'user' && sessionState(ctx).lastTurnAuto !== undefined) {
+      event(ctx, 'user', id, time, msg.content ?? msg.text ?? msg.parts, { turnAutomated: false });
+    } else {
       message(ctx, {...msg, role}, id, time);
-    } else if (role === 'assistant') {
-      message(ctx, msg, id, time);
-    } else if (role === 'user' && plainText(msg.content ?? msg.text ?? msg.parts).trim()) {
-      ctx.filtered.child_session++;
     }
     if ((row.isApiErrorMessage || row.error || msg.error || row.type === 'error' || msg.stopReason === 'error') && limitError(row.error ?? msg.error ?? msg.errorMessage ?? msg.content ?? row)) event(ctx,'limit',id,time,1);
   }
@@ -103,7 +135,24 @@ export async function codex(file,ctx) {
   let turn;
   const available = new Map(), mirrors = new Map();
   function record(kind,id,time,text,isMirror,turnId) {
-    const entry = event(ctx,kind,id,time,text);
+    let payload = text, extra = {};
+    if (kind === 'user' && typeof text === 'string' && !ctx.child) {
+      const parsed = parseShells(text,'codex',{ automated: sessionState(ctx).automated });
+      if (!parsed.text && parsed.topControls.length) {
+        if (parsed.topControls.some(c=>c.tag === 'turn_aborted')) {
+          ctx.turnModel = undefined;
+          const at = instant(time);
+          event(ctx,'abort','abort:'+(turnId ?? (at !== null ? Math.floor(at/5000) : id)),time,1);
+        }
+        for (const c of parsed.topControls) if (c.tag === 'send_user_message_question_reply') {
+          const cid = /\b(?:call_id|tool_call_id)\s*=\s*["']([A-Za-z0-9_-]{2,128})["']/i.exec(c.attrs);
+          if (cid) event(ctx,'ask_reply',cid[1],time,1,{callId:cid[1]});
+        }
+      }
+      payload = parsed.text;
+      extra = { cleaned: true, cleanReason: parsed.reason };
+    }
+    const entry = event(ctx,kind,id,time,payload,extra);
     if (!entry) return;
     const key = fingerprint([turnId,kind,kind === 'user' ? entry.value : text]);
     if (isMirror) mirrors.set(entry,{key,turnId});
@@ -118,13 +167,23 @@ export async function codex(file,ctx) {
     const id = p.id ?? row.id ?? fingerprint([time,p]);
     if (row.type === 'session_meta') {
       ctx.session = p.id ?? ctx.session;
-      const sub = p.source?.subagent ?? p.source?.sub_agent;
-      ctx.owner = sub?.thread_spawn?.parent_thread_id ?? sub?.parent_thread_id ?? p.parent_thread_id;
-      ctx.child = !!sub || !!ctx.owner || isNonHumanCodexMeta(p);
+      const meta = codexMetaKind(p);
+      ctx.owner = meta.owner;
+      ctx.child = meta.isChild;
       ctx.project = p.cwd;
+      if (meta.strongAuto) {
+        markSessionSource(ctx, { automated: true, confidence: 3, source: meta.ts ?? 'automation' });
+      } else if (meta.weakAuto) {
+        markSessionSource(ctx, { automated: true, confidence: 2, source: 'exec' });
+      } else if (meta.ts === 'user') {
+        markSessionSource(ctx, { automated: false, confidence: 3, source: 'user' });
+      }
     } else if (row.type === 'turn_context') {
-      turn = p.turn_id;
-      ctx.model = modelName(p.model,ctx.model);
+      const nextTurn = p.turn_id;
+      const explicit = modelName(p.model);
+      ctx.model = explicit ?? ctx.model;
+      ctx.turnModel = explicit ?? (nextTurn !== undefined && nextTurn !== turn ? undefined : ctx.turnModel);
+      turn = nextTurn;
       ctx.project = p.cwd ?? ctx.project;
     } else if (row.type === 'event_msg') {
       if (p.type === 'token_count' && p.info) {
@@ -144,7 +203,10 @@ export async function codex(file,ctx) {
         const value = plainText(p.content);
         record(kind,id,time,value,false,p.turn_id ?? turn);
       }
-      if (['function_call','custom_tool_call','web_search_call'].includes(p.type)) event(ctx,'tool',p.call_id ?? id,time,p.name ?? 'web_search');
+      if (['function_call','custom_tool_call','web_search_call'].includes(p.type)) {
+        const callId = typeof p.call_id === 'string' && p.call_id.trim() ? p.call_id : undefined;
+        event(ctx,'tool',callId ?? id,time,p.name ?? 'web_search',callId ? {callId} : {});
+      }
     }
   }
   // event_msg and response_item can describe the same turn at slightly different times.
@@ -175,14 +237,26 @@ export async function antigravity(file,ctx) {
     const parent = row.parent_conversation_id ?? row.parentConversationId ?? step.parent_conversation_id ?? step.parentConversationId ?? step.metadata?.parent_conversation_id ?? step.metadata?.parentConversationId;
     if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
     const convKind = row.conversation_kind ?? row.conversationKind ?? step.conversation_kind ?? step.metadata?.conversation_kind ?? step.metadata?.trigger_type ?? step.metadata?.triggerType ?? input?.trigger_type ?? input?.triggerType;
-    if (row.is_subagent || row.isSubagent || step.is_subagent || step.isSubagent || step.metadata?.is_subagent || step.metadata?.isSubagent || nonHumanOrigin.test(String(convKind ?? ''))) ctx.child = true;
+    if (row.is_subagent || row.isSubagent || step.is_subagent || step.isSubagent || step.metadata?.is_subagent || step.metadata?.isSubagent || childOrigin.test(String(convKind ?? ''))) ctx.child = true;
+    else if (autoOrigin.test(String(convKind ?? ''))) markSessionSource(ctx, { automated: true, confidence: 3, source: String(convKind) });
     ctx.model = stepModel(input) ?? stepModel(step) ?? stepModel(step.metadata) ??
       stepModel(step.metadata?.modelUsage) ?? stepModel(row) ?? ctx.model;
     if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
+      markSessionSource(ctx, { automated: false, confidence: 3, source: 'USER_EXPLICIT' });
+      sessionState(ctx).lastTurnAuto = false;
       const content = step.content ?? input ?? step.text;
       const value = plainText(content?.items ?? content?.content ?? content);
       const match = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(value);
-      if (match) event(ctx,'user',id,time,match[1]);
+      const explicitModel = stepModel(input) ?? stepModel(step);
+      if (match) event(ctx,'user',id,time,match[1],{ turnAutomated: false, ...(explicitModel ? { model: explicitModel } : {}) });
+    } else if (type === 'USER_INPUT' && typeof source === 'string' && /cron|auto|sched/i.test(source)) {
+      markSessionSource(ctx, { automated: true, confidence: 3, source });
+      sessionState(ctx).lastTurnAuto = true;
+      const content = step.content ?? input ?? step.text;
+      const value = plainText(content?.items ?? content?.content ?? content);
+      const match = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(value);
+      const body = match ? match[1] : value;
+      if (body) event(ctx,'user',id,time,body,{ turnAutomated: true });
     }
     if (type === 'PLANNER_RESPONSE' && source === 'MODEL') {
       const p = step.plannerResponse ?? step.planner_response ?? step;
@@ -203,18 +277,41 @@ export async function kimi(file,ctx) {
     const id = row.id ?? fingerprint([index++,msg]);
     const parent = row.parent_session_id ?? p.parent_session_id;
     if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
-    if (p.is_subagent || msg.is_subagent || nonHumanOrigin.test(String(p.source ?? msg.source ?? ''))) ctx.child = true;
+    const origin = String(p.source ?? msg.source ?? '');
+    if (p.is_subagent || msg.is_subagent || childOrigin.test(origin)) ctx.child = true;
+    else if (autoOrigin.test(origin)) markSessionSource(ctx, { automated: true, confidence: 3, source: origin });
     ctx.model = modelName(p.model,ctx.model);
     if (msg.type === 'TurnBegin') event(ctx,'user',id,time,p.user_input);
     if (msg.type === 'ContentPart' || msg.type === 'TextPart') event(ctx,'reply',id,time,p);
     if (msg.type === 'StatusUpdate') event(ctx,'usage',p.message_id ?? id,time,p.token_usage);
-    if (msg.type === 'ToolCall') event(ctx,'tool',p.id ?? id,time,p.function?.name ?? p.name);
+    if (msg.type === 'ToolCall') {
+      const callId = typeof p.id === 'string' && p.id.trim() ? p.id : undefined;
+      event(ctx,'tool',callId ?? id,time,p.function?.name ?? p.name,callId ? {callId} : {});
+    }
     if (/error/i.test(msg.type) && limitError(p)) event(ctx,'limit',id,time,1);
   }
 }
 
 export async function dsh(file,ctx) {
   ctx.session = path.basename(path.dirname(file));
+  function dshUser(id,time,content,kind) {
+    const st = sessionState(ctx);
+    if (!kind || kind === 'user') {
+      if (kind === 'user') markSessionSource(ctx, { automated: false, confidence: 3, source: 'user' });
+      if (kind === 'user' || st.seenUser || st.lastTurnAuto !== undefined) {
+        st.lastTurnAuto = false;
+        event(ctx,'user',id,time,content,{ turnAutomated: false });
+      } else {
+        event(ctx,'user',id,time,content);
+      }
+    } else if (/^(?:cron|automation|scheduled|background|timer)$/i.test(kind)) {
+      markSessionSource(ctx, { automated: true, confidence: 3, source: kind });
+      st.lastTurnAuto = true;
+      event(ctx,'user',id,time,content,{ turnAutomated: true });
+    } else if (plainText(content).trim()) {
+      ctx.filtered.child_session++;
+    }
+  }
   for await (const row of records(file)) {
     const d = row.data ?? row;
     const msg = d.message ?? d;
@@ -225,18 +322,25 @@ export async function dsh(file,ctx) {
       ctx.project = row.cwd;
       const parent = row.parentId ?? row.parent_id ?? row.parentSessionId;
       if (parent && parent !== ctx.session) { ctx.owner = parent; ctx.child = true; }
-      if (row.automated || nonHumanOrigin.test(String(row.kind ?? row.source ?? ''))) ctx.child = true;
-    } else if (row.type === 'request/header') ctx.model = modelName(d.header?.config?.model,ctx.model);
-    else if (row.type === 'user/message') {
-      if (!msg.source || msg.source.kind === 'user') event(ctx,'user',id,time,msg.content);
-      else if (plainText(msg.content).trim()) ctx.filtered.child_session++;
+      const origin = String(row.kind ?? row.source ?? '');
+      if (childOrigin.test(origin)) ctx.child = true;
+      else if (row.automated || autoOrigin.test(origin)) markSessionSource(ctx, { automated: true, confidence: 3, source: origin || 'automated' });
+    } else if (row.type === 'request/header') {
+      ctx.model = modelName(d.header?.config?.model,ctx.model);
+      ctx.turnModel = modelName(d.header?.config?.model) ?? ctx.turnModel;
+    } else if (row.type === 'user/message') {
+      dshUser(id,time,msg.content,msg.source?.kind);
     } else if (row.type === 'assistant/message') {
       ctx.model = modelName(msg.source?.model,msg.model,ctx.model);
+      ctx.turnModel = undefined;
       message(ctx,{...msg,role:'assistant',usage:d.usage ?? msg.usage},id,time);
     } else if (row.type === 'llm/retry' && limitError(d.failure)) event(ctx,'limit',d.retryId ?? id,time,1);
     else if (row.type === 'message' && msg.role) {
-      if (msg.role === 'user' && msg.source?.kind && msg.source.kind !== 'user') {
-        if (plainText(msg.content ?? msg.text ?? msg.parts).trim()) ctx.filtered.child_session++;
+      if (msg.role === 'assistant') {
+        ctx.turnModel = undefined;
+        message(ctx,msg,id,time);
+      } else if (msg.role === 'user') {
+        dshUser(id,time,msg.content ?? msg.text ?? msg.parts,msg.source?.kind);
       } else message(ctx,msg,id,time);
     }
   }

@@ -1,8 +1,9 @@
 import { badgeSVG, badgeURL, emblemSVG, stickerURL, svgURL } from './emblem';
-import { catalog, personaOf } from './data';
+import { catalog, isLowSample, personaOf } from './data';
 import { certNo, cnText, int, pct, usd } from './format';
 import { detectNaEasterEgg, heatColor } from './heat';
-import { DAYS, hh, INTENT, modelDisplayName, slotLabel } from './labels';
+import { DAYS, hh, INTENT, modelDisplayName, PLAYSTYLE, slotLabel } from './labels';
+import { selectMemeAlerts } from './memes';
 import type { Draft, PersonaDetail } from './types';
 
 const C = {
@@ -69,18 +70,37 @@ function bg(ctx: Ctx, h: number) {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, h);
   grain(ctx, W, h);
 }
+function fitText(ctx: Ctx, s: string, maxW: number, font: string): string {
+  ctx.font = font;
+  if (ctx.measureText(s).width <= maxW) return s;
+  const chars = [...s];
+  let out = '';
+  for (const ch of chars) {
+    if (ctx.measureText(out + ch + '…').width > maxW) break;
+    out += ch;
+  }
+  return out + '…';
+}
 function header(ctx: Ctx, d: Draft, right: string) {
   const r = d.report;
+  const insufficient = isLowSample(r);
+  const codeTag = insufficient ? 'LOW' : r.builder_persona.primary_code;
+  const titleText = insufficient ? `${r.year} AI BUILDER 年度简报` : `${r.year} AI BUILDER 病历确诊单`;
+  const noText = `No. BR-${r.year}-${codeTag}-${certNo(r.generated_at + r.total_tokens)}`;
   ctx.strokeStyle = C.red; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(PAD + 26, 86, 26, 0, Math.PI * 2); ctx.stroke();
   text(ctx, '诊', PAD + 26, 97, f(900, 28, SERIF), C.red, 'center');
-  text(ctx, `${r.year} AI BUILDER 病历确诊单`, PAD + 66, 80, f(700, 20, SANS), C.paper);
-  text(ctx, `No. BR-${r.year}-${r.builder_persona.primary_code}-${certNo(r.generated_at + r.total_tokens)}`, PAD + 66, 108, f(500, 15, MONO), C.mute);
-  text(ctx, right, W - PAD, 96, f(700, 22, SANS), C.paper2, 'right');
+  text(ctx, titleText, PAD + 66, 80, f(700, 20, SANS), C.paper);
+  text(ctx, noText, PAD + 66, 108, f(500, 15, MONO), C.mute);
+  ctx.font = f(700, 20, SANS); const w1 = ctx.measureText(titleText).width;
+  ctx.font = f(500, 15, MONO); const w2 = ctx.measureText(noText).width;
+  const maxRightW = Math.max(180, INNER - 66 - Math.max(w1, w2) - 24);
+  const rightFont = f(700, 22, SANS);
+  text(ctx, fitText(ctx, right, maxRightW, rightFont), W - PAD, 96, rightFont, C.paper2, 'right');
 }
-function footer(ctx: Ctx, y: number) {
+function footer(ctx: Ctx, y: number, insufficient = false) {
   ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke();
   text(ctx, 'github.com/Simonlau4/builder-recap-2026', PAD, y + 46, f(700, 20, MONO), C.paper);
-  text(ctx, 'AI Builder 病历确诊单 · 仅含脱敏聚合指标', W - PAD, y + 46, f(500, 17, SANS), C.mute, 'right');
+  text(ctx, insufficient ? 'AI Builder 年度使用简报 · 仅含脱敏聚合指标' : 'AI Builder 病历确诊单 · 仅含脱敏聚合指标', W - PAD, y + 46, f(500, 17, SANS), C.mute, 'right');
 }
 function bubbleRight(ctx: Ctx, s: string, rightX: number, y: number, max: number, size = 26) {
   ctx.font = f(600, size, SANS);
@@ -153,6 +173,17 @@ function heatmapBlock(ctx: Ctx, d: Draft, y: number) {
     y += para(ctx, s0.caption, PAD + 50, y + 24, INNER - 50, f(700, 24, SERIF), C.red, 34, 2) + 6;
   }
   const egg = detectNaEasterEgg(r);
+  const auto = r.automation;
+  const flipped = !!auto && auto.clock_flipped && r.chat_style.message_count >= 30 && auto.night_messages >= 5;
+  if (flipped && auto) {
+    y += 10;
+    rr(ctx, PAD, y, INNER, 60, 12);
+    ctx.fillStyle = 'rgba(255,75,43,.12)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,75,43,.55)'; ctx.lineWidth = 2; ctx.stroke();
+    text(ctx, '替身熬夜', PAD + 20, y + 37, f(800, 18, SANS), C.red);
+    text(ctx, `凌晨亮灯 ${pct(auto.night_share)} 为后台自动化值班，摘掉后你其实是阳间作息`, PAD + 116, y + 38, f(700, 21, SERIF), C.lime);
+    y += 60;
+  }
   if (egg) {
     y += 10;
     rr(ctx, PAD, y, INNER, 60, 12);
@@ -166,12 +197,12 @@ function heatmapBlock(ctx: Ctx, d: Draft, y: number) {
 }
 
 function compactAxes(ctx: Ctx, d: Draft, y: number) {
-  const a = d.report.builder_persona.axis_scores, ax = catalog.axes;
-  const rows: [string, string, number, any][] = [
-    ['D', 'N', a.clock_night, ax.clock], ['B', 'V', a.prompting_verbose, ax.prompting], ['P', 'R', a.temperament_roast, ax.temperament],
+  const bp = d.report.builder_persona, a = bp.axis_scores, ax = catalog.axes;
+  const rows: [string, string, number, any, number][] = [
+    ['D', 'N', a.clock_night, ax.clock, 0], ['B', 'V', a.prompting_verbose, ax.prompting, 1], ['P', 'R', a.temperament_roast, ax.temperament, 2],
   ];
-  for (const [l, r_, v, meta] of rows) {
-    const left = v < 0.5;
+  for (const [l, r_, v, meta, idx] of rows) {
+    const left = bp.primary_code[idx] === l;
     const pctNum = Math.round(Math.max(v, 1 - v) * 100);
     text(ctx, meta.poles[l].name + (left ? ` ${pctNum}%` : ''), PAD, y + 18, f(700, 19, SANS), left ? C.lime : C.mute);
     text(ctx, meta.label, W / 2, y + 18, f(500, 16, SANS), C.mute, 'center');
@@ -202,15 +233,24 @@ function statsGrid(ctx: Ctx, d: Draft, y: number) {
   const ratio = r.user_chars ? r.assistant_chars / r.user_chars : 0;
   const ratioTxt = !r.user_chars ? '—' : ratio < 2 ? `1:${ratio.toFixed(1)}` : `1:${int(Math.round(ratio))}`;
   const agentsOn = r.agents.filter(a => a.sessions > 0).length;
-  const swearSub = r.swear_count === 0 ? '全年零脏话' : r.swear_top_word ? `最爱「${r.swear_top_word}」` : '偶尔红温';
+  const auto = r.automation;
+  const hasAuto = !!auto && (auto.auto_only_sessions + auto.mixed_sessions) > 0;
+  const displayDays = hasAuto && auto.human_active_days < r.active_days ? auto.human_active_days : r.active_days;
+  const daysSub = hasAuto && auto.human_active_days < r.active_days
+    ? `含后台 ${int(r.active_days)} 天 · 纯后台 ${pct(auto.session_share)}`
+    : hasAuto ? `共 ${int(r.total_sessions)} 场 · 纯后台 ${pct(auto.session_share)}` : `共 ${int(r.total_sessions)} 场对话`;
+  const falseOps = r.vibe_notes?.operate_false_swears ?? 0;
+  const swearSub = r.swear_count === 0
+    ? (falseOps > 0 ? `零脏话 · 平反 ${int(falseOps)} 处「我操作」` : '全年零脏话')
+    : r.swear_top_word ? `最爱「${r.swear_top_word}」` : '偶尔红温';
   const meritSub = r.rate_limit_hits !== null ? `429 限流 ${int(r.rate_limit_hits)} 次` : `每百句 ${Math.round(r.chat_style.polite_share * 100)} 句客气`;
 
   const items = [
-    { k: '并肩作战', v: int(r.active_days), u: '天', sub: `共 ${int(r.total_sessions)} 场对话` },
+    { k: hasAuto && auto.human_active_days < r.active_days ? '真人作战' : '并肩作战', v: int(displayDays), u: '天', sub: daysSub },
     { k: '烧掉 Token', v: cnText(r.total_tokens), u: '', sub: `估价 ${usd(r.estimated_usd)} · 细糠 ${pct(r.flagship_token_share)}` },
     { k: '最长连续', v: int(r.longest_streak_days), u: '天', sub: `${agentsOn} 款 Agent 轮班` },
     { k: '嘴硬字数比', v: ratioTxt, u: '', sub: `你 ${cnText(r.user_chars)} / AI ${cnText(r.assistant_chars)}` },
-    { k: '国粹输出', v: int(r.swear_count), u: '句', sub: swearSub, hot: r.swear_count > 0 },
+    { k: '国粹输出', v: int(r.swear_count), u: '处', sub: swearSub, hot: r.swear_count > 0 },
     { k: '赛博功德', v: '+' + int(r.polite_count), u: '', sub: meritSub, lime: true },
   ];
   const gap = 14, cw = (INNER - gap * 2) / 3, ch = 128;
@@ -237,55 +277,80 @@ function measureHeight(fn: (ctx: Ctx) => Promise<number>) {
 export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLCanvasElement> {
   const r = d.report, p = detail.primary;
   const partner = personaOf(p.best_partner), nemesis = personaOf(p.nemesis);
+  const playstyle = r.builder_persona.playstyle ? PLAYSTYLE[r.builder_persona.playstyle] : null;
+  const topMeme = selectMemeAlerts(r)[0] ?? null;
   await ensureFonts([
-    p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title,
+    p.title, p.subtitle, p.ai_pov, ...p.keywords, partner.title, nemesis.title, playstyle?.name ?? '',
+    topMeme?.title ?? '', topMeme?.posterLine ?? '',
     ...(r.chat_style.bubbles ?? []), ...r.heatmap_stories.flatMap(s => [s.caption, s.quote ?? '']),
     r.top_project_name ?? '', r.swear_top_word ?? '', d.display_name, ...detail.badges.map(b => b.name),
-    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标',
+    '诊病历确诊单赛博生物钟批注解锁徽章年度口头禅死磕项目已确诊打码匿名并肩作战天烧掉最长连续场对话确诊度背后的吐槽抓包彩蛋这家伙是假装到北美的老中对吧最佳发版搭子工位天敌嘴硬字数比国粹输出赛博功德限流估价细糠正宫模型阳间作息阴间修仙甩手掌柜小作文狂赛博菩萨红温暴走画架构赶上线填大坑让你的也挂个号仅含脱敏聚合指标流派替身熬夜平反我操作纯后台样本不足暂不硬贴仅展示账单与统计处名场面警报',
   ]);
 
   const paint = async (ctx: Ctx) => {
     header(ctx, d, d.display_name || '匿名 Builder');
     let y = 148;
 
-    // 1. Hero diagnosis card (handle + title + sticker + stamp)
-    ctx.font = f(500, 24, SANS);
-    const subLines = wrap(ctx, p.subtitle, 540).slice(0, 2);
-    const heroH = Math.max(336, 250 + subLines.length * 36 + 38);
-    rr(ctx, PAD, y, INNER, heroH, 24);
-    ctx.fillStyle = C.ink2; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,75,43,.45)'; ctx.lineWidth = 2; ctx.stroke();
+    // 1. Hero diagnosis card (handle + title + sticker + stamp), or sample-insufficient card
+    const insufficient = isLowSample(r);
+    if (insufficient) {
+      const heroH = 216;
+      rr(ctx, PAD, y, INNER, heroH, 24);
+      ctx.fillStyle = C.ink2; ctx.fill();
+      ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+      const cx = PAD + 36;
+      text(ctx, '样本不足 · 暂不硬贴 24 型确诊单', cx, y + 52, f(700, 18, MONO), C.amber);
+      text(ctx, '仅展示账单与后台统计', cx, y + 114, f(900, 42, SERIF), C.paper);
+      para(ctx, `真人有效发言仅 ${int(r.chat_style.message_count)} 条（不足 15 条门槛），为避免把后台自动化或极少样本误诊为性格标签，本图省略人格确诊。`, cx, y + 158, INNER - 72, f(500, 21, SANS), C.paper2, 30, 2);
+      y += heroH + 30;
+      y = statsGrid(ctx, d, y) + 38;
+    } else {
+      const leftMaxW = 580;
+      const metaFont = f(700, 18, MONO);
+      ctx.font = metaFont;
+      const metaBase = `确诊度 ${Math.round(r.builder_persona.confidence * 100)}%  ·  24 型病历`;
+      const metaFull = playstyle ? `${metaBase}  ·  流派：${playstyle.name}` : metaBase;
+      const metaLines = wrap(ctx, metaFull, leftMaxW).slice(0, 2);
+      const extraMetaH = (metaLines.length - 1) * 26;
 
-    const cx = PAD + 36;
-    text(ctx, `确诊度 ${Math.round(r.builder_persona.confidence * 100)}%  ·  24 型病历`, cx, y + 46, f(700, 18, MONO), C.lime);
-    text(ctx, p.handle, cx - 4, y + 154, f(700, p.handle.length >= 5 ? 104 : 132, MONO), C.paper);
-    text(ctx, p.title, cx, y + 216, f(900, 48, SERIF), C.paper);
-    subLines.forEach((l, i) => text(ctx, l, cx, y + 260 + i * 34, f(500, 24, SANS), C.paper2));
-    text(ctx, p.keywords.map(k => '#' + k).join('   '), cx, y + heroH - 28, f(600, 18, SANS), C.amber);
+      ctx.font = f(500, 24, SANS);
+      const subLines = wrap(ctx, p.subtitle, 540).slice(0, 2);
+      const heroH = Math.max(336 + extraMetaH, 250 + extraMetaH + subLines.length * 36 + 38);
+      rr(ctx, PAD, y, INNER, heroH, 24);
+      ctx.fillStyle = C.ink2; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,75,43,.45)'; ctx.lineWidth = 2; ctx.stroke();
 
-    await drawEmblem(ctx, p.code, p.visual_motif, PAD + INNER - 304, y + 24, 276, undefined, p.handle);
-    stamp(ctx, PAD + INNER - 98, y + heroH - 54);
-    y += heroH + 24;
+      const cx = PAD + 36;
+      metaLines.forEach((l, i) => text(ctx, l, cx, y + 46 + i * 26, metaFont, i === 0 ? C.lime : C.amber));
+      text(ctx, p.handle, cx - 4, y + 154 + extraMetaH, f(700, p.handle.length >= 5 ? 104 : 132, MONO), C.paper);
+      text(ctx, p.title, cx, y + 216 + extraMetaH, f(900, 48, SERIF), C.paper);
+      subLines.forEach((l, i) => text(ctx, l, cx, y + 260 + extraMetaH + i * 34, f(500, 24, SANS), C.paper2));
+      text(ctx, p.keywords.map(k => '#' + k).join('   '), cx, y + heroH - 28, f(600, 18, SANS), C.amber);
 
-    // AI behind-the-back roast bubble right under hero
-    y += bubbleLeft(ctx, p.ai_pov, PAD, y, INNER) + 34;
+      await drawEmblem(ctx, p.code, p.visual_motif, PAD + INNER - 304, y + 24, 276, undefined, p.handle);
+      stamp(ctx, PAD + INNER - 98, y + heroH - 54);
+      y += heroH + 24;
 
-    // 2. 2x3 core vital stats
-    y = statsGrid(ctx, d, y) + 38;
+      // AI behind-the-back roast bubble right under hero
+      y += bubbleLeft(ctx, p.ai_pov, PAD, y, INNER) + 34;
 
-    // 3. Compact 4 diagnosis axes + partner/nemesis duo
-    y = compactAxes(ctx, d, y) + 22;
-    const half = (INNER - 18) / 2;
-    for (const [i, m, label, col] of [[0, partner, '最佳发版搭子', C.lime], [1, nemesis, '工位天敌', C.red]] as const) {
-      const x = PAD + i * (half + 18);
-      rr(ctx, x, y, half, 118, 16); ctx.fillStyle = C.ink2; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
-      await drawEmblem(ctx, m.code, m.visual_motif, x + 14, y + 13, 92, i ? { accent: C.red, glow: '#ff9a7a' } : undefined, m.handle);
-      text(ctx, label, x + 120, y + 36, f(600, 16, SANS), col);
-      text(ctx, m.handle, x + 120, y + 68, f(700, 26, MONO), C.paper);
-      ctx.font = f(600, 19, SANS);
-      text(ctx, wrap(ctx, m.title, half - 134)[0], x + 120, y + 98, f(600, 19, SANS), C.paper2);
+      // 2. 2x3 core vital stats
+      y = statsGrid(ctx, d, y) + 38;
+
+      // 3. Compact 4 diagnosis axes + partner/nemesis duo
+      y = compactAxes(ctx, d, y) + 22;
+      const half = (INNER - 18) / 2;
+      for (const [i, m, label, col] of [[0, partner, '最佳发版搭子', C.lime], [1, nemesis, '工位天敌', C.red]] as const) {
+        const x = PAD + i * (half + 18);
+        rr(ctx, x, y, half, 118, 16); ctx.fillStyle = C.ink2; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke();
+        await drawEmblem(ctx, m.code, m.visual_motif, x + 14, y + 13, 92, i ? { accent: C.red, glow: '#ff9a7a' } : undefined, m.handle);
+        text(ctx, label, x + 120, y + 36, f(600, 16, SANS), col);
+        text(ctx, m.handle, x + 120, y + 68, f(700, 26, MONO), C.paper);
+        ctx.font = f(600, 19, SANS);
+        text(ctx, wrap(ctx, m.title, half - 134)[0], x + 120, y + 98, f(600, 19, SANS), C.paper2);
+      }
+      y += 118 + 38;
     }
-    y += 118 + 38;
 
     // 4. 7x24 heatmap + top story + optional easter egg
     y = heatmapBlock(ctx, d, y) + 36;
@@ -317,7 +382,17 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
       text(ctx, modelDisplayName(r.top_model), W - PAD - 28, y + 82, f(700, 28, SANS), C.lime, 'right');
     }
     if (hasCold) text(ctx, `冷宫 ${modelDisplayName(r.min_model!)}（仅 ${int(r.min_model_sessions)} 场）`, W - PAD - 28, y + 114, f(500, 16, SANS), '#8fd3ff', 'right');
-    y += projH + 34;
+    y += projH + (topMeme ? 14 : 34);
+    if (topMeme) {
+      const accent = topMeme.tone === 'red' ? C.red : topMeme.tone === 'lime' ? C.lime : topMeme.tone === 'blue' ? '#8fd3ff' : C.amber;
+      rr(ctx, PAD, y, INNER, 58, 12);
+      ctx.fillStyle = C.ink2; ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 1.6; ctx.stroke();
+      text(ctx, '名场面警报', PAD + 20, y + 36, f(800, 17, SANS), accent);
+      const lineFont = f(700, 20, SERIF);
+      text(ctx, fitText(ctx, topMeme.posterLine, INNER - 148, lineFont), PAD + 126, y + 37, lineFont, C.paper);
+      y += 58 + 34;
+    }
 
     // 7. Compact multi-row badges grid (supports 1..10 unlocked badges)
     if (detail.badges.length) {
@@ -344,7 +419,7 @@ export async function renderLong(d: Draft, detail: PersonaDetail): Promise<HTMLC
     }
 
     y += 14;
-    footer(ctx, y);
+    footer(ctx, y, insufficient);
     return y + 84;
   };
 

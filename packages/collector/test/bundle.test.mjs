@@ -28,6 +28,7 @@ test('独立构建 SHA-256，复制单文件后 preview / validate / 已确认�
   const diagnostics=()=>JSON.parse(fs.readFileSync(path.join(out,'diagnostics.json')));
   assert.equal(diagnostics().easter_eggs[0].kind,'tz_override');
   const report=JSON.parse(fs.readFileSync(path.join(out,'report.json')));
+  assert.equal(manifest.version,report.collector_version);
   assert.equal(report.chat_style.message_count,1);assert.equal(report.heatmap_7x24[4][20],1);
   assert.equal(report.coverage.adapters.length,12);
   for(const name of ['report','diagnostics','style-sample']) assert.equal(fs.statSync(path.join(out,name+'.json')).mode&0o777,0o600);
