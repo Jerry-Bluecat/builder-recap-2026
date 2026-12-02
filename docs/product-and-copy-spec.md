@@ -95,12 +95,12 @@
 - 6 维特征向量对应 `builder_persona.axis_scores` 字段：`[clock_night, prompting_verbose, temperament_roast, craft_a, craft_f, craft_x]`：
   - **主画像 `primary_code`**：由 4 轴判定得到精确 4 字母代码（如 `NBRF`），并计算该向量与主画像 `prototype_vector` 的余弦/距离匹配度 `confidence`（映射到 `0.68–0.99`）。
   - **副人格 `secondary_code`（隐藏面）**：在剩余 23 个画像中计算加权欧氏距离最近的一个，作为「深夜/换档时的隐藏人格」展示。
-  - **10 枚稀有徽章 `badges[]`**（按以下优先级与确定性阈值触发，最多返回前 4 枚）：
-    1. `token_burner`：`total_tokens >= 500_000_000`
+  - **10 枚稀有徽章 `badges[]`**（按以下优先级与确定性阈值触发，返回全部命中徽章）：
+    1. `token_burner`：`total_tokens >= 10_000_000_000`（100 亿 Token）
     2. `flagship_loyalist`：`total_tokens > 0 && flagship_token_share >= 0.70`
     3. `rate_limit_regular`：`rate_limit_hits !== null && rate_limit_hits >= 10`
     4. `la_4am`：`night_owl_share >= 0.12 && chat_style.message_count >= 20`
-    5. `iron_streak`：`longest_streak_days >= 30`
+    5. `iron_streak`：`longest_streak_days >= 100`（100 天连击）
     6. `multi_agent_juggler`：`agents.filter(a => a.sessions > 0).length >= 3`
     7. `monolith_devotee`：`top_project_share >= 0.65 && total_projects >= 2`
     8. `cyber_saint`：`polite_count >= 80 && swear_count <= 5`

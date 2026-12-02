@@ -129,14 +129,23 @@ function Project({ draft, original, upd, err }: { draft: Draft; original: Report
   const cur = draft.report.top_project_name, orig = original.top_project_name;
   const mode = cur === null ? 'hide' : cur === orig ? 'orig' : 'custom';
   const [custom, setCustom] = useState(mode === 'custom' ? cur! : '某个不能说的项目');
+  const applyAlias = (x: Report, alias: string) => {
+    x.top_project_name = alias;
+    if (original.top_projects?.length && [...alias].length >= 1) x.top_projects = [{ ...original.top_projects[0], name: alias }];
+    else delete x.top_projects;
+  };
   return (
     <Field label="主战项目名" hint="真名可能暴露公司或客户。可以隐藏，或者换个代号" err={err}>
       <div className="seg">
-        {orig !== null && <button className={mode === 'orig' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = orig; })}>用原名</button>}
-        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = custom || '某个不能说的项目'; })}>换个代号</button>
+        {orig !== null && <button className={mode === 'orig' ? 'on' : ''} onClick={() => upd(x => {
+          x.top_project_name = orig;
+          if (original.top_projects) x.top_projects = structuredClone(original.top_projects);
+          else delete x.top_projects;
+        })}>用原名</button>}
+        <button className={mode === 'custom' ? 'on' : ''} onClick={() => upd(x => applyAlias(x, custom || '某个不能说的项目'))}>换个代号</button>
         <button className={mode === 'hide' ? 'on' : ''} onClick={() => upd(x => { x.top_project_name = null; delete x.top_projects; })}>隐藏</button>
       </div>
-      {mode === 'custom' && <input value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => { x.top_project_name = e.target.value; }); }} />}
+      {mode === 'custom' && <input value={cur!} maxLength={40} onChange={e => { setCustom(e.target.value); upd(x => applyAlias(x, e.target.value)); }} />}
       {mode === 'orig' && <span className="field-v serif">{orig}</span>}
       {mode === 'hide' && <span className="field-v"><span className="redact-bar">██████</span> 已打码</span>}
     </Field>

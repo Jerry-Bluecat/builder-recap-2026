@@ -21,7 +21,8 @@ export function Arsenal({ r }: { r: Report }) {
   const maxShare = Math.max(0.01, top?.share ?? 1);
   const tu = r.tool_usage;
   const hidden = r.top_project_name === null;
-  const otherProjs = (r.top_projects ?? []).slice(1, 5);
+  const aliased = !hidden && !!r.top_projects?.length && r.top_projects[0].name !== r.top_project_name;
+  const otherProjs = hidden || aliased ? [] : (r.top_projects ?? []).slice(1, 5);
   const top1Share = r.top_project_share;
   const otherTopShare = otherProjs.reduce((s, p) => s + p.share, 0);
   const restShare = Math.max(0, 1 - top1Share - otherTopShare);

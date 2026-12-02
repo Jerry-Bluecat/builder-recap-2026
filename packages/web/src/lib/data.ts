@@ -7,6 +7,19 @@ import type { Badge, Persona, PersonaDetail, Report } from './types';
 export const catalog = catalogJson as unknown as { axes: any; badges: Badge[]; personas: Persona[] };
 export const sampleReport = sampleJson as unknown as Report;
 
+export function sanitizeReportProjects(report: Report): Report {
+  const next = structuredClone(report);
+  if (typeof next.top_project_name === 'string' && !next.top_project_name.trim()) next.top_project_name = null;
+  if (next.top_project_name === null) {
+    delete next.top_projects;
+    return next;
+  }
+  if (Array.isArray(next.top_projects) && next.top_projects.length && next.top_projects[0].name !== next.top_project_name) {
+    next.top_projects = [{ ...next.top_projects[0], name: next.top_project_name }];
+  }
+  return next;
+}
+
 export function validateReport(input: unknown): Report {
   return validate(input) as Report;
 }

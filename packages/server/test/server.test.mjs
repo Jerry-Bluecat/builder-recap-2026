@@ -216,3 +216,75 @@ test('内存限流按连接地址计数，429 附带 Retry-After', async t => {
     await res.json();
   }
 });
+
+test('top_projects 脱敏覆盖首次 POST、PATCH 联动隐藏/改名、未改动保榜与历史存量 GET 防御', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recap-privacy-'));
+  const dbPath = path.join(dir, 'recap.db');
+  const topProjects = [
+    { name: '纸飞机放映室', sessions: 254, tokens: 36310942, share: 0.689786, days: 180 },
+    { name: '秘密副线项目', sessions: 60, tokens: 10000000, share: 0.189966, days: 40 }
+  ];
+  try {
+    const api = await start(t, { dbPath });
+
+    // 1. 首次 POST 已隐藏项目但仍带 top_projects：入库与读取均剥离
+    const hiddenDraft = { ...structuredClone(sample), top_project_name: null, top_projects: structuredClone(topProjects) };
+    const postedHidden = await api.request('POST', reports, { report: hiddenDraft });
+    assert.equal(postedHidden.status, 201);
+    const readHidden = await api.request('GET', reports + '/' + postedHidden.body.report_id);
+    assert.equal(readHidden.body.report.top_project_name, null);
+    assert.ok(!('top_projects' in readHidden.body.report));
+
+    // 2. 首次 POST 已改代号但仍带原 top_projects：只保留改名后的第 1 项
+    const aliasedDraft = { ...structuredClone(sample), top_project_name: '某代号项目', top_projects: structuredClone(topProjects) };
+    const postedAliased = await api.request('POST', reports, { report: aliasedDraft });
+    assert.equal(postedAliased.status, 201);
+    const readAliased = await api.request('GET', reports + '/' + postedAliased.body.report_id);
+    assert.deepEqual(readAliased.body.report.top_projects, [{ ...topProjects[0], name: '某代号项目' }]);
+
+    // 3. 正常发布后只改昵称或传入未变更项目名：保留完整 top_projects；改代号则脱敏；隐藏则删除
+    const fullDraft = { ...structuredClone(sample), top_projects: structuredClone(topProjects) };
+    const created = (await api.request('POST', reports, { report: fullDraft })).body;
+    const route = reports + '/' + created.report_id;
+    const auth = bearer(created.manage_token);
+
+    const renameOnly = await api.request('PATCH', route, { display_name: '只改昵称', top_project_name: fullDraft.top_project_name }, auth);
+    assert.equal(renameOnly.status, 200);
+    assert.deepEqual(renameOnly.body.report.top_projects, topProjects);
+
+    const aliasPatch = await api.request('PATCH', route, { top_project_name: '脱敏主项目' }, auth);
+    assert.equal(aliasPatch.status, 200);
+    assert.deepEqual(aliasPatch.body.report.top_projects, [{ ...topProjects[0], name: '脱敏主项目' }]);
+
+    // 非法类型返回 400（不 500）；空/空白字符串归一为 null 并清榜
+    assert.equal((await api.request('PATCH', route, { top_project_name: 12 }, auth)).status, 400);
+    const blankPatch = await api.request('PATCH', route, { top_project_name: '   ' }, auth);
+    assert.equal(blankPatch.status, 200);
+    assert.equal(blankPatch.body.report.top_project_name, null);
+    assert.ok(!('top_projects' in blankPatch.body.report));
+
+    const hidePatch = await api.request('PATCH', route, { top_project_name: null }, auth);
+    assert.equal(hidePatch.status, 200);
+    assert.ok(!('top_projects' in hidePatch.body.report));
+    await api.close();
+
+    // 4. 历史存量记录（top_project_name 为 null 但库中残留 top_projects）：GET 防御性剥离
+    const legacyId = '11111111-1111-4111-8111-111111111111';
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare(`INSERT INTO reports(report_id,report,display_name,visibility,manage_token_hash,idempotency_key,payload_hash,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        legacyId, JSON.stringify(hiddenDraft), null, 'unlisted', '0'.repeat(64), null, '1'.repeat(64),
+        '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z'
+      );
+    } finally { db.close(); }
+
+    const restarted = await start(t, { dbPath });
+    const legacyRead = await restarted.request('GET', reports + '/' + legacyId);
+    assert.equal(legacyRead.status, 200);
+    assert.equal(legacyRead.body.report.top_project_name, null);
+    assert.ok(!('top_projects' in legacyRead.body.report));
+    assert.ok(!JSON.stringify(legacyRead.body).includes('秘密副线项目'));
+    await restarted.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
