@@ -83,12 +83,17 @@ const clientUiInjectedPatterns = [
 
 const automatedOrA2aPatterns = [
   /^(?:\[(?:automation|scheduled(?:\s+task)?|cron|timer|background\s+task|subagent|agent[- ]to[- ]agent|a2a|swarm|handoff|system)\]|(?:scheduled\s+task|automated\s+task|automation\s+run|cron\s+trigger|periodic\s+check|background\s+task\s+notification|subagent\s+task|swarm\s+brief)\s*[:：])/i,
-  /^(?:【(?:定时任务|自动化任务|自动巡检|子代理任务|跨\s*Agent\s*交接|交接卡|系统通知)】|(?:定时任务触发|自动化任务触发|定时巡检触发|子代理委派|跨\s*Agent\s*交接)\s*[:：])/i,
+  /^(?:【(?:定时任务|自动化任务|自动巡检|子代理任务|跨\s*Agent\s*交接|交接卡|系统通知|派活单)[^】]{0,40}】|(?:定时任务触发|自动化任务触发|定时巡检触发|子代理委派|跨\s*Agent\s*交接)\s*[:：])/i,
   /^---\r?\n[\s\S]{1,1200}?\nname:\s*\S+[\s\S]{0,1200}?\n---\r?\n/i,
   /^(?:You are (?:a|an|the)\s+(?:subagent|worker|reviewer|verifier|specialist|autonomous\s+agent|background\s+agent|coding\s+agent|research\s+agent)\b|Role:\s*[^\n]+\r?\n(?:Task|Objective|Brief|Scope|Instructions):\s*)/i,
   /^(?:From:\s*(?:coordinator|orchestrator|subagent|worker|codex|claude|antigravity|agent[-_a-z0-9]*)\b|Message from (?:subagent|agent|coordinator|worker|background task)\b|\[(?:from|sender|to)\s*:\s*(?:coordinator|orchestrator|subagent|worker|codex|claude|antigravity)[^\]]*\])/i,
   /^(?:Conversation compacted\b|Context summary from previous session\b|HANDOFF(?:\s+PACKET|\s+BRIEF|\s+SUMMARY)?\s*[:：#])/i,
-  /^(?:Your last turn ended with no visible answer\.|(?:Editorial|Review|Audit)\s+follow-up\s+for\b|(?:Codex|Claude|Antigravity|Gemini)\s+has\s+(?:now\s+)?(?:read|reviewed|finished|completed|saved|audited)\b|(?:Second|Third|Fourth|Final)\s+round\s*:\s*I\s+(?:agree|disagree|reviewed|checked)\b)/i
+  /^(?:Your last turn ended with no visible answer\.|(?:Editorial|Review|Audit)\s+follow-up\s+for\b|(?:Codex|Claude|Antigravity|Gemini)\s+has\s+(?:now\s+)?(?:read|reviewed|finished|completed|saved|audited)\b|(?:Second|Third|Fourth|Final)\s+round\s*:\s*I\s+(?:agree|disagree|reviewed|checked)\b)/i,
+  /^(?:(?:[Oo]nly|[Jj]ust)\s+(?:[Rr]eply|[Rr]espond|[Oo]utput|[Rr]eturn)\s+(?:[Ww]ith\s+)?[A-Z][A-Z0-9_-]{2,}(?:[.!]?(?:\s+(?:[Dd]o\s+not|[Dd]on't)\s+(?:call|use|run|read|modify)\b[^\n]{0,120})?[.!]?$)|(?:仅|只)(?:回复|输出|返回)\s*[A-Z][A-Z0-9_-]{2,}(?:[。！!]?(?:\s*不要(?:使用|调用|运行|修改)[^\n]{0,80})?[。！!]?$))/,
+  /^(?:connectivity\s+diagnostic\.\s*reply\s+only\b|(?:only|just)?\s*(?:reply|respond|output|return)\s+(?:with\s+)?(?:only\s+)?valid\s+json\s*(?:[.。!]|$)|这是[^\n]{0,30}(?:连通性测试|沙箱测试)[^\n]{0,80}(?:不要修改任何文件|不要运行任何工具|只回复\s*[A-Z0-9_]+))/i,
+  /^(?:#{1,3}\s*(?:前端单|后端单|派活单|验收单|审查单|修复单)[：:\s｜|][^\n]{1,80}\r?\n[\s\S]{0,140}(?:只修改\s*[\w./-]|仅允许修改|你负责前端|不修改后端|只改\s*[\w./-])|#{1,3}\s+[^\n]{2,60}(?:\r?\n)+[\s\S]{0,120}(?:只修改\s*[\w./-]|仅允许修改|你负责前端|只改\s*[\w./-]))/,
+  /^(?:\/plan\s+(?:独立方案任务|请(?:你)?独立出一份[^\n]{0,30}(?:方案|意见)[^\n]{0,40}(?:只出方案|只读|不改任何|不写代码|不要运行)|你是[^\n]{0,30}顾问|授权出处[（(])|(?:\/plan\s+)?(?:(?:重要[：:]\s*)?(?:只读写|仅允许修改|只允许修改|只做一件事[：:])[^\n]{0,140}(?:不要读|不要改|不修改|不要运行|不安装依赖)|(?:你是|你负责|你现在负责)[^\n]{0,100}(?:只读写|只改|只写|只读|不要运行|不运行任何|不改任何|不修改任何|不碰\s*git|不提交\s*git|不重新设计|授权(?:出处)?[（(]|后端[^\n]{0,20}由\s*(?:Codex|Claude|AGY|DSH|Gemini)))|请(?:你)?独立出一份[^\n]{0,30}(?:方案|意见)[^\n]{0,40}(?:只出方案|只读|不改任何|不写代码|不要运行)|任务[：:][^\n]{0,120}(?:只做样张|不改[^\n]{0,30}正式代码|不提交\s*git))/i,
+  /^(?:先读\s*`?[^\n`]{1,80}\.md`?[^\n]{0,60}(?:全部照做|照着做|再读本单)|执行\s+[^\s\n]{3,160}(?:briefs?|tasks?)[/\\][^\s\n]+\.md\b)/i
 ];
 
 function isRecapSelfPrompt(text) {
@@ -135,6 +140,11 @@ export function parseShells(text, agent, { automated = false } = {}) {
   if (agent === 'codex' && /^#\s*Files mentioned by the user:\s*\n/i.test(value)) {
     const req = /\n##\s*My request:\s*\n([\s\S]*)$/i.exec(value);
     if (req) value = req[1].trim();
+  }
+  if (/^\[Session handoff\s*[·:-]/i.test(value)) {
+    const handoffEnd = /(?:^|\r?\n)==\s*End of handoff note;\s*the user's new message follows\s*==\s*(?:\r?\n)+/i.exec(value);
+    if (!handoffEnd) return { text: '', topControls, reason: 'shell_or_meta' };
+    value = value.slice(handoffEnd.index + handoffEnd[0].length).trim();
   }
   if (!value) return { text: '', topControls, reason: 'shell_or_meta' };
   if (agent === 'codex' && /^Side conversation boundary\.(?:\s|$)/.test(value)) return { text: '', topControls, reason: 'shell_or_meta' };

@@ -17,25 +17,208 @@ function localClock(timezone) {
   };
 }
 
-function uniqueEvents(events) {
-  const unique = new Map();
+const CLAUDE_MSG_ID_RE = /^msg_[A-Za-z0-9]{16,}$/;
+const CLAUDE_TOOL_ID_RE = /^toolu_[A-Za-z0-9]{16,}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isGlobalClaudeId(e) {
+  if (e.agent !== 'claude-code' || typeof e.id !== 'string') return false;
+  if (e.kind === 'tool') return CLAUDE_TOOL_ID_RE.test(e.id);
+  if (e.kind === 'user') return UUID_RE.test(e.id);
+  if (e.kind === 'usage' || e.kind === 'reply' || e.kind === 'limit') {
+    return CLAUDE_MSG_ID_RE.test(e.id) || UUID_RE.test(e.id);
+  }
+  return false;
+}
+
+function uniqueEvents(events, derived = [], rawOwners = []) {
+  const claudeAncestors = new Map();
+  const referencedAncestors = new Set();
+  for (const [child, ancestor] of derived) {
+    if (!child || !ancestor || child === ancestor) continue;
+    if (!claudeAncestors.has(child)) claudeAncestors.set(child, new Set());
+    claudeAncestors.get(child).add(ancestor);
+    referencedAncestors.add(ancestor);
+  }
+  // Cycle-safe DAG depth: nodes on or reaching a cycle deterministically fall back to depth 0.
+  const depthMemo = new Map();
+  const cyclicNodes = new Set();
+  const depthState = new Map(); // 1 = visiting, 2 = done
+  const computeDepth = id => {
+    if (depthState.get(id) === 2) return depthMemo.get(id) ?? 0;
+    if (depthState.get(id) === 1) { cyclicNodes.add(id); return 0; }
+    depthState.set(id, 1);
+    const parents = claudeAncestors.get(id);
+    let d = 0, reachesCycle = false;
+    if (parents?.size) {
+      for (const p of parents) {
+        if (depthState.get(p) === 1) { reachesCycle = true; cyclicNodes.add(p); continue; }
+        const pd = computeDepth(p);
+        if (cyclicNodes.has(p)) reachesCycle = true;
+        else d = Math.max(d, 1 + pd);
+      }
+    }
+    depthState.set(id, 2);
+    if (reachesCycle) { cyclicNodes.add(id); depthMemo.set(id, 0); return 0; }
+    depthMemo.set(id, d);
+    return d;
+  };
+  for (const id of claudeAncestors.keys()) computeDepth(id);
+  const sessionDepth = id => depthMemo.get(id) ?? 0;
+
+  // Preserve Claude physical subagent -> root parent links before deduplication.
+  const claudeDirectOwner = new Map();
+  for (const [agent, sid, owner] of rawOwners) {
+    if (agent === 'claude-code' && sid && owner && sid !== owner) claudeDirectOwner.set(sid, owner);
+  }
   for (const e of events) {
-    const key = JSON.stringify([e.agent,e.session,e.kind,e.id]);
+    if (e.agent === 'claude-code' && e.owner && e.owner !== e.session) {
+      claudeDirectOwner.set(e.session, e.owner);
+    }
+  }
+  const resolveClaudeRoot = sid => {
+    let cur = sid;
+    const seen = new Set();
+    while (claudeDirectOwner.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = claudeDirectOwner.get(cur);
+    }
+    return cur;
+  };
+
+  // Single pre-scan of Claude non-history global keys for deterministic, transitive ownership ranking.
+  const claudeRootMaxAt = new Map();
+  const claudeRootKeys = new Map();
+  const claudeGlobalKeyRoots = new Map();
+  for (const e of events) {
+    if (e.agent !== 'claude-code' || e.history) continue;
+    const root = resolveClaudeRoot(e.session);
+    const prev = claudeRootMaxAt.get(root);
+    if (prev === undefined || e.at > prev) claudeRootMaxAt.set(root, e.at);
+    if (isGlobalClaudeId(e)) {
+      const gk = `${e.kind}:${e.id}`;
+      if (!claudeRootKeys.has(root)) claudeRootKeys.set(root, new Set());
+      claudeRootKeys.get(root).add(gk);
+      if (!claudeGlobalKeyRoots.has(gk)) claudeGlobalKeyRoots.set(gk, new Set());
+      claudeGlobalKeyRoots.get(gk).add(root);
+    }
+  }
+  const claudeRootHasUnique = new Map();
+  for (const [root, keys] of claudeRootKeys) {
+    let hasUnique = false;
+    for (const gk of keys) {
+      if ((claudeGlobalKeyRoots.get(gk)?.size ?? 0) === 1) { hasUnique = true; break; }
+    }
+    claudeRootHasUnique.set(root, hasUnique);
+  }
+
+  // Per-session scalar rank tuple (independent of comparison partner or scan order -> strict total order).
+  // Real sessions (unique events, referenced ancestors, or owned physical subagents) always outrank unreferenced pure copies.
+  const claudeRankKey = sid => {
+    const root = resolveClaudeRoot(sid);
+    const hasUnique = claudeRootHasUnique.get(root) ?? false;
+    const isReferenced = referencedAncestors.has(root);
+    const isOwnedSub = claudeDirectOwner.has(sid);
+    const isUnreferencedPureCopy = !hasUnique && !isReferenced && !isOwnedSub;
+    const distinctCount = claudeRootKeys.get(root)?.size ?? 0;
+    return [
+      isUnreferencedPureCopy ? 1 : 0,
+      sessionDepth(root),
+      (isReferenced || isOwnedSub) ? 0 : 1,
+      hasUnique ? 0 : 1,
+      hasUnique ? 0 : -distinctCount,
+      isOwnedSub ? 0 : 1,
+      claudeRootMaxAt.get(root) ?? Number.MAX_SAFE_INTEGER,
+      String(sid)
+    ];
+  };
+  const compareClaudeSession = (a, b) => {
+    const ka = claudeRankKey(a), kb = claudeRankKey(b);
+    for (let i = 0; i < ka.length; i++) {
+      if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1;
+    }
+    return 0;
+  };
+  const preferOwner = (e, old) => {
+    if (old.history && !e.history) return true;
+    if (!old.history && e.history) return false;
+    if (e.session !== old.session) {
+      return compareClaudeSession(e.session, old.session) < 0;
+    }
+    return false;
+  };
+  const preferUsage = (cand, cur) => {
+    if (cand.value.total !== cur.value.total) return cand.value.total > cur.value.total;
+    if (cand.session !== cur.session) {
+      const cmp = compareClaudeSession(cand.session, cur.session);
+      if (cmp !== 0) return cmp < 0;
+    }
+    if (cand.value.output !== cur.value.output) return cand.value.output < cur.value.output;
+    return cand.at < cur.at;
+  };
+  const unique = new Map();
+  const bestUsage = new Map();
+  const bestModel = new Map();
+  const claudeUserAliasTimes = new Map();
+  for (const e of events) {
+    const globalClaude = isGlobalClaudeId(e);
+    const key = globalClaude
+      ? JSON.stringify([e.agent,'*',e.kind,e.id])
+      : JSON.stringify([e.agent,e.session,e.kind,e.id]);
+    if (globalClaude && e.kind === 'user' && !e.history) {
+      if (!claudeUserAliasTimes.has(key)) claudeUserAliasTimes.set(key, new Map());
+      const bySession = claudeUserAliasTimes.get(key);
+      if (!bySession.has(e.session)) bySession.set(e.session, e.at);
+    }
+    if (e.kind === 'usage') {
+      const curBest = bestUsage.get(key);
+      if (!curBest || preferUsage(e, curBest)) bestUsage.set(key, e);
+      if (e.model) {
+        const curModel = bestModel.get(key);
+        if (!curModel || (e.session !== curModel.session && compareClaudeSession(e.session, curModel.session) < 0)) {
+          bestModel.set(key, { session: e.session, model: e.model });
+        }
+      }
+    }
     const old = unique.get(key);
-    if (!old || (e.kind==='usage' && e.value.total>old.value.total)) unique.set(key,e);
+    if (!old) {
+      unique.set(key,e);
+    } else if (e.session === old.session) {
+      if (old.history && !e.history) unique.set(key,e);
+    } else if (preferOwner(e,old)) {
+      unique.set(key,e);
+    }
+  }
+  for (const [key, best] of bestUsage) {
+    const ownerRec = unique.get(key);
+    if (!ownerRec) continue;
+    const model = ownerRec.model ?? best.model ?? bestModel.get(key)?.model;
+    if (best.value !== ownerRec.value || model !== ownerRec.model) {
+      unique.set(key, { ...ownerRec, value: best.value, ...(model ? { model } : {}) });
+    }
   }
   const timeline = [...unique.values()].sort((a,b)=>a.at-b.at);
   // Match history mirrors one-to-one. A later repetition of the same prompt is a new turn.
   const transcripts = new Map();
-  const mirrorKey = e => fingerprint([e.agent,e.session,e.value]);
-  for (const e of timeline) if (e.agent==='claude-code' && e.kind==='user' && !e.history) {
-    const key = mirrorKey(e);
-    if (!transcripts.has(key)) transcripts.set(key,[]);
-    transcripts.get(key).push(e.at);
+  const mirrorKey = (agent,session,value) => fingerprint([agent,session,value]);
+  for (const [k,e] of unique) if (e.agent==='claude-code' && e.kind==='user' && !e.history) {
+    const aliasTimes = claudeUserAliasTimes.get(k);
+    if (aliasTimes?.size) {
+      for (const [s, at] of aliasTimes) {
+        const key = mirrorKey(e.agent,s,e.value);
+        if (!transcripts.has(key)) transcripts.set(key,[]);
+        transcripts.get(key).push(at);
+      }
+    } else {
+      const key = mirrorKey(e.agent,e.session,e.value);
+      if (!transcripts.has(key)) transcripts.set(key,[]);
+      transcripts.get(key).push(e.at);
+    }
   }
+  for (const times of transcripts.values()) times.sort((a,b)=>a-b);
   return timeline.filter(e=>{
     if (!e.history) return true;
-    const times = transcripts.get(mirrorKey(e));
+    const times = transcripts.get(mirrorKey(e.agent,e.session,e.value));
     const i = times?.findIndex(at=>Math.abs(at-e.at)<=5000) ?? -1;
     if (i<0) return true;
     times.splice(i,1);
@@ -136,13 +319,16 @@ function streakStats(dateSet) {
 
 export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolvedOptions().timeZone,systemTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone,now=new Date()}={}) {
   const local = localClock(timezone);
-  const events = uniqueEvents(scan.events);
   const owners = new Map(), sessionProjects = new Map(), autoPhysical = new Map();
   const key = (agent,session)=>JSON.stringify([agent,session]);
-  for (const e of events) {
+  // Collect physical thread metadata from raw events & adapter owner links before dedup so subagent owners survive even with zero events.
+  for (const [agent, sid, owner] of scan.owners ?? []) {
+    if (agent && sid && owner && sid !== owner) owners.set(key(agent,sid),key(agent,owner));
+  }
+  for (const e of scan.events) {
     const physical = key(e.agent,e.session);
     if (e.owner && e.owner !== e.session) owners.set(physical,key(e.agent,e.owner));
-    if (e.project) sessionProjects.set(physical,e.project);
+    if (e.project && !sessionProjects.has(physical)) sessionProjects.set(physical,e.project);
     if (e.turnAutomated === undefined) {
       const conf = e.sourceConfidence ?? 0;
       const cur = autoPhysical.get(physical);
@@ -150,6 +336,12 @@ export function aggregate(scan,{year=2026,timezone=Intl.DateTimeFormat().resolve
         autoPhysical.set(physical,{automated:Boolean(e.automated),confidence:conf});
       }
     }
+  }
+  const events = uniqueEvents(scan.events, scan.derived, scan.owners);
+  for (const e of events) {
+    const physical = key(e.agent,e.session);
+    if (e.owner && e.owner !== e.session) owners.set(physical,key(e.agent,e.owner));
+    if (e.project) sessionProjects.set(physical,e.project);
   }
   const resolveOwner = physical => {
     let owner = physical;
